@@ -85,6 +85,35 @@ jobs:
           if (!$old.Contains($needle)) { throw 'Expected PKG_CONFIG hook not found' }
           $new = $old.Replace($needle, ('set(ENV{PKG_CONFIG} "' + $pkg + '")' + "`n        " + $needle))
           [IO.File]::WriteAllText((Resolve-Path $script), $new, [Text.UTF8Encoding]::new($false))
+      - name: Repair archived library source URLs
+        shell: pwsh
+        run: |
+          $vcpkg = 'source/external/vcpkg/vcpkg'
+          $file = Join-Path $vcpkg 'ports/zlib/portfile.cmake'
+          $old = [IO.File]::ReadAllText((Resolve-Path $file))
+          $new = $old.Replace('https://www.zlib.net/zlib-', 'https://zlib.net/fossils/zlib-')
+          if ($old -eq $new) { throw 'Expected zlib URL not found' }
+          [IO.File]::WriteAllText((Resolve-Path $file), $new, [Text.UTF8Encoding]::new($false))
+          $file = Join-Path $vcpkg 'scripts/cmake/vcpkg_from_sourceforge.cmake'
+          $old = [IO.File]::ReadAllText((Resolve-Path $file))
+          $needle = '    vcpkg_download_distfile(ARCHIVE'
+          $extra = @'
+              if(arg_REPO STREQUAL "freetype/freetype2")
+                  list(PREPEND all_urls "https://download.savannah.gnu.org/releases/freetype/${arg_FILENAME}")
+              elseif(arg_REPO STREQUAL "soxr")
+                  list(PREPEND all_urls "https://downloads.sourceforge.net/project/soxr/${arg_FILENAME}")
+              endif()
+          '@
+          if (!$old.Contains($needle)) { throw 'Expected SourceForge download hook not found' }
+          $new = $old.Replace($needle, $extra + "`n" + $needle)
+          [IO.File]::WriteAllText((Resolve-Path $file), $new, [Text.UTF8Encoding]::new($false))
+          # Retain all archived vcpkg port SHA512 checks; no package version changes.
+      - name: Restore dependency build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:/Users/runneradmin/AppData/Local/vcpkg/archives
+          key: dune-sdl2-vcpkg-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: dune-sdl2-vcpkg-x64-
       - name: Build SDL2 x64 with upstream release preset
         shell: cmd
         run: |
@@ -97,6 +126,12 @@ jobs:
           ctest --test-dir "%GITHUB_WORKSPACE%\build" --output-on-failure
           if errorlevel 1 exit /b 1
           dumpbin /dependents "%GITHUB_WORKSPACE%\build\src\dunelegacy.exe"
+      - name: Save dependency build cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: C:/Users/runneradmin/AppData/Local/vcpkg/archives
+          key: dune-sdl2-vcpkg-x64-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Stage exe and provenance
         shell: pwsh
         run: |
