@@ -47,6 +47,21 @@ jobs:
           Invoke-WebRequest 'https://github.com/Kitware/CMake/releases/download/v3.27.9/cmake-3.27.9-windows-x86_64.zip' -OutFile $cmakeZip
           Expand-Archive $cmakeZip -DestinationPath $env:RUNNER_TEMP
           "$env:RUNNER_TEMP\cmake-3.27.9-windows-x86_64\bin" >> $env:GITHUB_PATH
+      - name: Repair archived vcpkg tool URLs
+        shell: pwsh
+        run: |
+          $xml = 'source/external/vcpkg/vcpkg/scripts/vcpkgTools.xml'
+          $old = [IO.File]::ReadAllText((Resolve-Path $xml))
+          $new = $old.Replace('https://www.7-zip.org/a/7z2107-', 'https://github.com/ip7z/7zip/releases/download/21.07/7z2107-')
+          if ($old -eq $new) { throw 'Expected historical 7zip URLs not found' }
+          [IO.File]::WriteAllText((Resolve-Path $xml), $new, [Text.UTF8Encoding]::new($false))
+          # Only the download location changes. vcpkg retains its original SHA512 checks.
+          if (!(Get-Command ninja -ErrorAction SilentlyContinue)) {
+            $zip = Join-Path $env:RUNNER_TEMP 'ninja-win.zip'
+            Invoke-WebRequest 'https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip' -OutFile $zip
+            Expand-Archive $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'ninja')
+            "$env:RUNNER_TEMP\ninja" >> $env:GITHUB_PATH
+          }
       - name: Build SDL2 x64 with upstream release preset
         shell: cmd
         run: |
