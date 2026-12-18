@@ -5,6 +5,7 @@ on:
     paths:
       - 'Mentat-UTF8-source.patch'
       - 'Localized-UI-source.patch'
+      - 'Display-Cutscene-source.patch'
       - '.github/workflows/windows-kr.yml'
 permissions:
   contents: read
@@ -25,7 +26,7 @@ jobs:
           submodules: recursive
           path: source
           persist-credentials: false
-      - name: Apply UTF-8 Mentat and picture UI overlays
+      - name: Apply UTF-8 overlays and resizable window
         shell: pwsh
         run: |
           $patch = Join-Path $env:GITHUB_WORKSPACE 'kr/Mentat-UTF8-source.patch'
@@ -39,6 +40,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'UI patch check failed' }
           git apply $uiPatch
           if ($LASTEXITCODE -ne 0) { throw 'UI patch application failed' }
+          $displayPatch = Join-Path $env:GITHUB_WORKSPACE 'kr/Display-Cutscene-source.patch'
+          git apply --check $displayPatch
+          if ($LASTEXITCODE -ne 0) { throw 'Display patch check failed' }
+          git apply $displayPatch
+          if ($LASTEXITCODE -ne 0) { throw 'Display patch application failed' }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Patch whitespace check failed' }
           git rev-parse HEAD
@@ -164,9 +170,10 @@ jobs:
           $commit = git -C source rev-parse HEAD
           $patchHash = (Get-FileHash kr/Mentat-UTF8-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
           $uiPatchHash = (Get-FileHash kr/Localized-UI-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
-          @{version='0.6'; upstream='v0.96.4-0.1.4'; upstreamCommit=$commit; sha256=$hash; patchSha256=$patchHash; uiPatchSha256=$uiPatchHash} | ConvertTo-Json | Set-Content -Encoding utf8 artifact/build-info.json
+          $displayPatchHash = (Get-FileHash kr/Display-Cutscene-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{version='0.7'; upstream='v0.96.4-0.1.4'; upstreamCommit=$commit; sha256=$hash; patchSha256=$patchHash; uiPatchSha256=$uiPatchHash; displayPatchSha256=$displayPatchHash} | ConvertTo-Json | Set-Content -Encoding utf8 artifact/build-info.json
       - uses: actions/upload-artifact@v4
         with:
-          name: DuneLegacy-KR-v06-x64
+          name: DuneLegacy-KR-v07-x64
           path: artifact/
           if-no-files-found: error
