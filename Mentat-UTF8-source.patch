@@ -1,0 +1,48 @@
+--- a/src/FileClasses/TextManager.cpp
++++ b/src/FileClasses/TextManager.cpp
+@@ -509,6 +509,7 @@
+ std::vector<MentatTextFile::MentatEntry> TextManager::getAllMentatEntries(HOUSETYPE house,
+                                                                           unsigned int techLevel) const {
+     std::vector<MentatTextFile::MentatEntry> mentatEntries;
++    const char* mentatResource = "H";
+ 
+     switch (house) {
+         case HOUSETYPE::HOUSE_HARKONNEN:
+@@ -526,6 +527,7 @@
+ 
+         case HOUSETYPE::HOUSE_ATREIDES:
+         case HOUSETYPE::HOUSE_FREMEN: {
++            mentatResource = "A";
+             for (unsigned int i = 0; i < mentatStrings[static_cast<int>(HOUSETYPE::HOUSE_ATREIDES)]->getNumEntries();
+                  i++) {
+                 if (mentatStrings[static_cast<int>(HOUSETYPE::HOUSE_ATREIDES)]->getMentatEntry(i).techLevel
+@@ -538,6 +540,7 @@
+ 
+         case HOUSETYPE::HOUSE_ORDOS:
+         case HOUSETYPE::HOUSE_MERCENARY: {
++            mentatResource = "O";
+             for (unsigned int i = 0; i < mentatStrings[static_cast<int>(HOUSETYPE::HOUSE_ORDOS)]->getNumEntries();
+                  i++) {
+                 if (mentatStrings[static_cast<int>(HOUSETYPE::HOUSE_ORDOS)]->getMentatEntry(i).techLevel <= techLevel) {
+@@ -547,6 +550,21 @@
+         } break;
+     }
+ 
++    // Optional PO overrides are UTF-8 and bypass the legacy CP850 decoder.
++    // Keep the original title when building the key, and preserve all entry metadata.
++    for (auto& entry : mentatEntries) {
++        const std::string prefix = std::string{"Mentat|"} + mentatResource + "|" + entry.title + "|";
++        const auto apply = [&](const char* suffix, std::string& value) {
++            const std::string key = prefix + suffix;
++            const auto& translation = getLocalizedRaw(key);
++            if (translation != key && !translation.empty()) {
++                value = translation;
++            }
++        };
++        apply("Title", entry.title);
++        apply("Name", entry.name);
++        apply("Content", entry.content);
++    }
+     return mentatEntries;
+ }
+ 
