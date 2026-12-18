@@ -1,0 +1,269 @@
+--- /dev/null
++++ b/include/GUI/LocalizedPicture.h
+@@ -0,0 +1,71 @@
++// UTF-8 caption helpers for legacy picture widgets.
++// Distributed under the same GPL-2.0-or-later terms as Dune Legacy.
++#pragma once
++
++#include <GUI/PictureButton.h>
++#include <GUI/PictureLabel.h>
++#include <FileClasses/FontManager.h>
++#include <FileClasses/TextManager.h>
++#include <globals.h>
++#include <algorithm>
++#include <string>
++
++namespace localized_picture {
++inline sdl2::surface_ptr caption(const std::string& key, Point size, uint32_t foreground,
++                                uint32_t background, unsigned maxFont) {
++    if (!pTextManager || !pFontManager || size.x < 4 || size.y < 4)
++        return nullptr;
++    const auto& text = pTextManager->getLocalized(key);
++    if (text.empty() || text == key)
++        return nullptr;
++    for (unsigned font = maxFont; font >= 7; --font) {
++        if (pFontManager->getTextWidth(text, font) > size.x - 2 ||
++            pFontManager->getTextHeight(font) > size.y)
++            continue;
++        auto glyphs = pFontManager->createSurfaceWithText(text, foreground, font);
++        if (!glyphs || glyphs->w > size.x || glyphs->h > size.y)
++            continue;
++        sdl2::surface_ptr out{SDL_CreateRGBSurface(0, size.x, size.y, SCREEN_BPP,
++                                                  RMASK, GMASK, BMASK, AMASK)};
++        if (!out)
++            return nullptr;
++        SDL_FillRect(out.get(), nullptr, background);
++        SDL_SetSurfaceBlendMode(glyphs.get(), SDL_BLENDMODE_BLEND);
++        SDL_Rect dst{(size.x - glyphs->w) / 2, (size.y - glyphs->h) / 2, glyphs->w, glyphs->h};
++        if (SDL_BlitSurface(glyphs.get(), nullptr, out.get(), &dst) != 0)
++            return nullptr;
++        SDL_SetSurfaceBlendMode(out.get(), SDL_BLENDMODE_BLEND);
++        return out;
++    }
++    return nullptr;
++}
++
++inline void button(PictureButton& widget, const std::string& key, bool gold = false) {
++    const auto size = widget.getMinimumSize();
++    const int inset = (size.y <= 20) ? 1 : 3;
++    auto surface = caption(key, {size.x - 2 * inset, size.y - 2 * inset},
++                           gold ? COLOR_RGB(42, 22, 5) : COLOR_RGB(255, 220, 139),
++                           gold ? COLOR_RGB(202, 145, 25) : COLOR_RGB(36, 33, 46),
++                           size.y <= 20 ? 14 : 20);
++    widget.setLocalizedCaption(surface ? convertSurfaceToTexture(surface.get()) : sdl2::texture_ptr{},
++                               {inset, inset});
++}
++
++inline void house(PictureButton& widget, const std::string& key) {
++    const auto size = widget.getMinimumSize();
++    const int inset = std::max(2, size.x / 12);
++    const int height = std::max(4, size.y * 14 / 100);
++    const int bottom = std::max(2, size.y / 50);
++    auto surface = caption(key, {size.x - 2 * inset, height}, COLOR_RGB(70, 24, 9),
++                           COLOR_RGB(230, 183, 83), 18);
++    widget.setLocalizedCaption(surface ? convertSurfaceToTexture(surface.get()) : sdl2::texture_ptr{},
++                               {inset, size.y - bottom - height});
++}
++
++inline void label(PictureLabel& widget, const std::string& key, unsigned maxFont) {
++    auto surface = caption(key, widget.getMinimumSize(), COLOR_RGB(255, 220, 139),
++                           COLOR_TRANSPARENT, maxFont);
++    if (surface)
++        widget.setSurface(std::move(surface));
++}
++} // namespace localized_picture
+--- a/include/GUI/PictureButton.h
++++ b/include/GUI/PictureButton.h
+@@ -20,12 +20,28 @@
+ 
+ #include "Button.h"
+ #include <misc/SDL2pp.h>
++#include <misc/draw_util.h>
++#include <globals.h>
+ 
+ /// A class for a picture button
+ class PictureButton final : public Button {
+ public:
+     /// Default constructor
+     PictureButton() { PictureButton::enableResizing(false, false); }
++
++    // Optional localized caption. The underlying picture and its hit box remain unchanged.
++    void setLocalizedCaption(sdl2::texture_ptr caption, Point offset) {
++        captionTexture_ = std::move(caption);
++        captionView_ = DuneTexture{captionTexture_.get()};
++        captionOffset_ = offset;
++    }
++
++    void draw(Point position) override {
++        Button::draw(position);
++        if (isVisible() && captionTexture_ && pUnpressedTexture) {
++            captionView_.draw(renderer, position.x + captionOffset_.x, position.y + captionOffset_.y);
++        }
++    }
+ 
+     /// destructor
+     ~PictureButton() override = default;
+@@ -77,6 +93,11 @@
+ 
+         return {0, 0};
+     }
++
++private:
++    sdl2::texture_ptr captionTexture_;
++    DuneTexture captionView_;
++    Point captionOffset_{0, 0};
+ };
+ 
+ #endif // PICTUREBUTTON_H
+--- a/src/GameInterface.cpp
++++ b/src/GameInterface.cpp
+@@ -18,6 +18,7 @@
+ #include <GameInterface.h>
+ 
+ #include <globals.h>
++#include <GUI/LocalizedPicture.h>
+ 
+ #include <FileClasses/GFXManager.h>
+ #include <Game.h>
+@@ -59,6 +60,7 @@
+ 
+     optionsButton.setTextures(pGFXManager->getUIGraphic(UI_Options, pLocalHouse->getHouseID()),
+                               pGFXManager->getUIGraphic(UI_Options_Pressed, pLocalHouse->getHouseID()));
++    localized_picture::button(optionsButton, "ImageUI|Options", true);
+     optionsButton.setOnClick([] { currentGame->onOptions(); });
+     topBarHBox.addWidget(&optionsButton);
+ 
+@@ -66,6 +68,7 @@
+ 
+     mentatButton.setTextures(pGFXManager->getUIGraphic(UI_Mentat, pLocalHouse->getHouseID()),
+                              pGFXManager->getUIGraphic(UI_Mentat_Pressed, pLocalHouse->getHouseID()));
++    localized_picture::button(mentatButton, "ImageUI|Mentat", true);
+     mentatButton.setOnClick([] { currentGame->onMentat(); });
+     topBarHBox.addWidget(&mentatButton);
+ 
+--- a/src/Menu/BriefingMenu.cpp
++++ b/src/Menu/BriefingMenu.cpp
+@@ -18,6 +18,7 @@
+ #include <Menu/BriefingMenu.h>
+ 
+ #include <globals.h>
++#include <GUI/LocalizedPicture.h>
+ 
+ #include <mmath.h>
+ 
+@@ -31,6 +32,7 @@
+     const auto* const pMentatProceed        = pGFXManager->getUIGraphic(UI_MentatProceed);
+     const auto* const pMentatProceedPressed = pGFXManager->getUIGraphic(UI_MentatProceed_Pressed);
+     proceedButton.setTextures(pMentatProceed, pMentatProceedPressed);
++    localized_picture::button(proceedButton, "ImageUI|Proceed");
+     proceedButton.setEnabled(false);
+     proceedButton.setVisible(false);
+     proceedButton.setOnClick([&] { onProceed(); });
+@@ -39,6 +41,7 @@
+     const auto* const pMentatRepeat        = pGFXManager->getUIGraphic(UI_MentatRepeat);
+     const auto* const pMentatRepeatPressed = pGFXManager->getUIGraphic(UI_MentatRepeat_Pressed);
+     repeatButton.setTextures(pMentatRepeat, pMentatRepeatPressed);
++    localized_picture::button(repeatButton, "ImageUI|Repeat");
+     repeatButton.setEnabled(false);
+     repeatButton.setVisible(false);
+     repeatButton.setOnClick([&] { onRepeat(); });
+--- a/src/Menu/HouseChoiceInfoMenu.cpp
++++ b/src/Menu/HouseChoiceInfoMenu.cpp
+@@ -18,6 +18,7 @@
+ #include <Menu/HouseChoiceInfoMenu.h>
+ 
+ #include <globals.h>
++#include <GUI/LocalizedPicture.h>
+ 
+ #include <FileClasses/FileManager.h>
+ #include <FileClasses/GFXManager.h>
+@@ -50,6 +51,7 @@
+ 
+     const auto* const pQuestionTexture = pGFXManager->getUIGraphic(UI_MentatHouseChoiceInfoQuestion, newHouse);
+     questionLabel.setTexture(pQuestionTexture);
++    localized_picture::label(questionLabel, "ImageUI|ConfirmHouse", 20);
+     windowWidget.addWidget(&questionLabel, Point(0, 0), getTextureSize(pQuestionTexture));
+     questionLabel.setVisible(false);
+ 
+@@ -62,6 +64,7 @@
+     const auto* const pMentatYesPressed = pGFXManager->getUIGraphic(UI_MentatYes_Pressed);
+ 
+     yesButton.setTextures(pMentatYes, pMentatYesPressed);
++    localized_picture::button(yesButton, "ImageUI|Yes");
+     yesButton.setEnabled(false);
+     yesButton.setVisible(false);
+     yesButton.setOnClick([this] { onYes(); });
+@@ -71,6 +74,7 @@
+     const auto* const pMentatNoPressed = pGFXManager->getUIGraphic(UI_MentatNo_Pressed);
+ 
+     noButton.setTextures(pMentatNo, pMentatNoPressed);
++    localized_picture::button(noButton, "ImageUI|No");
+     noButton.setEnabled(false);
+     noButton.setVisible(false);
+     noButton.setOnClick([&] { onNo(); });
+--- a/src/Menu/HouseChoiceMenu.cpp
++++ b/src/Menu/HouseChoiceMenu.cpp
+@@ -18,6 +18,7 @@
+ #include <Menu/HouseChoiceMenu.h>
+ 
+ #include <globals.h>
++#include <GUI/LocalizedPicture.h>
+ 
+ #include <FileClasses/GFXManager.h>
+ #include <Menu/HouseChoiceInfoMenu.h>
+@@ -26,6 +27,11 @@
+ static constexpr HOUSETYPE houseOrder[] = {HOUSETYPE::HOUSE_ATREIDES,  HOUSETYPE::HOUSE_ORDOS,
+                                            HOUSETYPE::HOUSE_HARKONNEN, HOUSETYPE::HOUSE_MERCENARY,
+                                            HOUSETYPE::HOUSE_FREMEN,    HOUSETYPE::HOUSE_SARDAUKAR};
++
++static constexpr const char* houseCaptionKeys[] = {
++    "ImageUI|House|Atreides", "ImageUI|House|Ordos", "ImageUI|House|Harkonnen",
++    "ImageUI|House|Mercenary", "ImageUI|House|Fremen", "ImageUI|House|Sardaukar"
++};
+ 
+ HouseChoiceMenu::HouseChoiceMenu() : currentHouseChoiceScrollPos(0) {
+ 
+@@ -40,6 +46,7 @@
+     HouseChoiceMenu::setWindowWidget(&windowWidget);
+ 
+     selectYourHouseLabel.setTexture(pGFXManager->getUIGraphic(UI_SelectYourHouseLarge));
++    localized_picture::label(selectYourHouseLabel, "ImageUI|SelectHouse", 30);
+     windowWidget.addWidget(&selectYourHouseLabel, Point(0, 0), Point(100, 640));
+ 
+     // set up buttons
+@@ -90,14 +97,17 @@
+     // House1 button
+     house1Button.setTextures(
+         pGFXManager->getUIGraphic(UI_Herald_ColoredLarge, houseOrder[currentHouseChoiceScrollPos + 0]));
++    localized_picture::house(house1Button, houseCaptionKeys[currentHouseChoiceScrollPos + 0]);
+ 
+     // House2 button
+     house2Button.setTextures(
+         pGFXManager->getUIGraphic(UI_Herald_ColoredLarge, houseOrder[currentHouseChoiceScrollPos + 1]));
++    localized_picture::house(house2Button, houseCaptionKeys[currentHouseChoiceScrollPos + 1]);
+ 
+     // House3 button
+     house3Button.setTextures(
+         pGFXManager->getUIGraphic(UI_Herald_ColoredLarge, houseOrder[currentHouseChoiceScrollPos + 2]));
++    localized_picture::house(house3Button, houseCaptionKeys[currentHouseChoiceScrollPos + 2]);
+ }
+ 
+ void HouseChoiceMenu::onHouseLeft() {
+--- a/src/Menu/MentatHelp.cpp
++++ b/src/Menu/MentatHelp.cpp
+@@ -18,6 +18,7 @@
+ #include <Menu/MentatHelp.h>
+ 
+ #include <globals.h>
++#include <GUI/LocalizedPicture.h>
+ 
+ #include <sand.h>
+ 
+@@ -76,6 +77,7 @@
+     const auto* const pMentatExit        = pGFXManager->getUIGraphic(UI_MentatExit);
+     const auto* const pMentatExitPressed = pGFXManager->getUIGraphic(UI_MentatExit_Pressed);
+     exitButton.setTextures(pMentatExit, pMentatExitPressed);
++    localized_picture::button(exitButton, "ImageUI|Exit");
+ 
+     exitButton.setOnClick([&] { onExit(); });
+     windowWidget.addWidget(&exitButton, Point(370, 340), getTextureSize(pMentatExit));
