@@ -62,6 +62,29 @@ jobs:
             Expand-Archive $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'ninja')
             "$env:RUNNER_TEMP\ninja" >> $env:GITHUB_PATH
           }
+      - name: Install supported pkg-config host tool
+        id: msys
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-pkgconf
+      - name: Use installed pkgconf instead of retired MSYS2 archives
+        shell: pwsh
+        env:
+          MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
+        run: |
+          $pkg = Join-Path $env:MSYS_ROOT 'ucrt64/bin/pkgconf.exe'
+          if (!(Test-Path $pkg -PathType Leaf)) { throw 'pkgconf not found' }
+          & $pkg --version
+          if ($LASTEXITCODE -ne 0) { throw 'pkgconf failed' }
+          $pkg = $pkg.Replace('\','/')
+          $script = 'source/external/vcpkg/vcpkg/scripts/cmake/vcpkg_find_acquire_program.cmake'
+          $old = [IO.File]::ReadAllText((Resolve-Path $script))
+          $needle = 'if(DEFINED ENV{PKG_CONFIG})'
+          if (!$old.Contains($needle)) { throw 'Expected PKG_CONFIG hook not found' }
+          $new = $old.Replace($needle, ('set(ENV{PKG_CONFIG} "' + $pkg + '")' + "`n        " + $needle))
+          [IO.File]::WriteAllText((Resolve-Path $script), $new, [Text.UTF8Encoding]::new($false))
       - name: Build SDL2 x64 with upstream release preset
         shell: cmd
         run: |
