@@ -1,0 +1,552 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -126,8 +126,17 @@
+     return 1;
+ }
+ 
++namespace {
++int normalWindowWidth = 0;
++int normalWindowHeight = 0;
++bool normalWindowMaximized = false;
++}
++
+ void setVideoMode(int displayIndex) {
+-    int videoFlags = 0;
++    int videoFlags = SDL_WINDOW_RESIZABLE;
++    normalWindowWidth = settings.video.physicalWidth;
++    normalWindowHeight = settings.video.physicalHeight;
++    normalWindowMaximized = false;
+ 
+     if (settings.video.fullscreen) {
+         videoFlags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+@@ -173,6 +182,10 @@
+     window = SDL_CreateWindow("Dune Legacy", SDL_WINDOWPOS_CENTERED_DISPLAY(displayIndex),
+                               SDL_WINDOWPOS_CENTERED_DISPLAY(displayIndex), settings.video.physicalWidth,
+                               settings.video.physicalHeight, videoFlags);
++    if (!window)
++        THROW(sdl_error, "Couldn't create SDL window: %s!", SDL_GetError());
++
++    SDL_SetWindowMinimumSize(window, 640, 480);
+ 
+     sdl2::log_info("Available renderers:");
+ 
+@@ -252,26 +265,30 @@
+ 
+     pendingFullscreen = false;
+ 
+-    auto window_flags = SDL_GetWindowFlags(window);
+-
+-    if (window_flags & SDL_WINDOW_FULLSCREEN_DESKTOP) {
+-        // switch to windowed mode
++    const auto window_flags = SDL_GetWindowFlags(window);
++
++    if (window_flags & SDL_WINDOW_FULLSCREEN) {
+         sdl2::log_info("Switching to windowed mode.");
+-        SDL_SetWindowFullscreen(window, window_flags & ~SDL_WINDOW_FULLSCREEN_DESKTOP);
+-
+-        SDL_SetWindowSize(window, settings.video.physicalWidth, settings.video.physicalHeight);
+-        SDL_RenderSetLogicalSize(renderer, settings.video.width, settings.video.height);
++        if (SDL_SetWindowFullscreen(window, 0) != 0) {
++            sdl2::log_warn(SDL_LOG_CATEGORY_VIDEO, "Cannot leave fullscreen: %s", SDL_GetError());
++            return;
++        }
++        if (normalWindowWidth >= 640 && normalWindowHeight >= 480)
++            SDL_SetWindowSize(window, normalWindowWidth, normalWindowHeight);
++        if (normalWindowMaximized)
++            SDL_MaximizeWindow(window);
+     } else {
+-        // switch to fullscreen mode
+         sdl2::log_info("Switching to fullscreen mode.");
+-        SDL_DisplayMode displayMode;
+-        SDL_GetDesktopDisplayMode(SDL_GetWindowDisplayIndex(window), &displayMode);
+-
+-        SDL_SetWindowFullscreen(window, window_flags | SDL_WINDOW_FULLSCREEN_DESKTOP);
+-
+-        SDL_SetWindowSize(window, displayMode.w, displayMode.h);
+-        SDL_RenderSetLogicalSize(renderer, settings.video.width, settings.video.height);
+-    }
++        normalWindowMaximized = (window_flags & SDL_WINDOW_MAXIMIZED) != 0;
++        if (!normalWindowMaximized)
++            SDL_GetWindowSize(window, &normalWindowWidth, &normalWindowHeight);
++        if (SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP) != 0) {
++            sdl2::log_warn(SDL_LOG_CATEGORY_VIDEO, "Cannot enter fullscreen: %s", SDL_GetError());
++            return;
++        }
++    }
++    // Keep the logical coordinate system stable, including mouse event mapping.
++    SDL_RenderSetLogicalSize(renderer, settings.video.width, settings.video.height);
+ 
+     // we just need to flush all events; otherwise we might get them twice
+     SDL_PumpEvents();
+@@ -711,6 +728,22 @@
+ 
+         // clear everything
+         if (bExitGame) {
++            // A window resize does not rebuild textures or UI during the session.
++            // Save normal window dimensions on clean exit for the next session.
++            const auto flags = SDL_GetWindowFlags(window);
++            if (!(flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED))) {
++                int w = 0, h = 0;
++                SDL_GetWindowSize(window, &w, &h);
++                if (w >= 640 && h >= 480) {
++                    INIFile ini(getConfigFilepath());
++                    ini.setIntValue("Video", "Physical Width", w);
++                    ini.setIntValue("Video", "Physical Height", h);
++                    const auto factor = getLogicalToPhysicalResolutionFactor(w, h);
++                    ini.setIntValue("Video", "Width", w / factor);
++                    ini.setIntValue("Video", "Height", h / factor);
++                    ini.saveChangesTo(getConfigFilepath());
++                }
++            }
+             musicPlayer.reset();
+             soundPlayer.reset();
+             Mix_HaltMusic();
+--- a/src/CutScenes/Intro.cpp
++++ b/src/CutScenes/Intro.cpp
+@@ -62,6 +62,12 @@
+ 
+     const IndexedTextFile intro_text{pFileManager->openFile("INTRO." + _("LanguageFileExtension")).get()};
+ 
++    const auto subtitle = [&](int index) -> std::string {
++        const auto key = "Cutscene|INTRO|" + std::to_string(index);
++        const auto& translated = pTextManager->getLocalized(key);
++        return translated != key ? translated : intro_text.getString(index);
++    };
++
+     wind            = getChunkFromFile("WIND2BP.VOC");
+     carryallLanding = getChunkFromFile("CLANK.VOC");
+     harvester       = getChunkFromFile("BRAKES2P.VOC");
+@@ -81,7 +87,7 @@
+     blowup1 = getChunkFromFile("BLOWUP1.VOC");
+     blowup2 = getChunkFromFile("BLOWUP2.VOC");
+ 
+-    const bool bEnableVoice = (settings.general.language == "en");
++    const bool bEnableVoice = (settings.general.language == "en" || settings.general.language == "ko");
+     if (bEnableVoice) {
+         // Load english voice
+         for (int i = 0; i < Voice_NUM_ENTRIES; i++) {
+@@ -103,9 +109,9 @@
+         std::make_unique<HoldPictureVideoEvent>(pDuneText->getPicture(pDuneText->getNumFrames() - 1).get(), 30, false));
+     addVideoEvent(
+         std::make_unique<FadeOutVideoEvent>(pDuneText->getPicture(pDuneText->getNumFrames() - 1).get(), 20, false));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_The_Battle_for_Arrakis), color, 48, 40,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_The_Battle_for_Arrakis), color, 48, 40,
+                                              true, true, true));
+-    addTextEvent(std::make_unique<TextEvent>("The remake is called Dune Legacy!", color, 48, 40, true));
++    addTextEvent(std::make_unique<TextEvent>(_("The remake is called Dune Legacy!"), color, 48, 40, true));
+     if (bEnableVoice)
+         addTrigger(std::make_unique<CutSceneSoundTrigger>(52, voice[Voice_The_building].get()));
+     if (bEnableVoice)
+@@ -117,7 +123,7 @@
+     addVideoEvent(std::make_unique<WSAVideoEvent>(pPlanet.get()));
+     addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pPlanet->getPicture(pPlanet->getNumFrames() - 1).get(), 20));
+     addVideoEvent(std::make_unique<FadeOutVideoEvent>(pPlanet->getPicture(pPlanet->getNumFrames() - 1).get(), 20));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_The_planet_Arrakis), color, 20, 60, true,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_The_planet_Arrakis), color, 20, 60, true,
+                                              true, false));
+     addTrigger(std::make_unique<CutSceneMusicTrigger>(25, MUSIC_INTRO));
+     if (bEnableVoice)
+@@ -131,8 +137,8 @@
+     addVideoEvent(std::make_unique<WSAVideoEvent>(pSandstorm.get()));
+     addVideoEvent(
+         std::make_unique<HoldPictureVideoEvent>(pSandstorm->getPicture(pSandstorm->getNumFrames() - 1).get(), 50));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_Land_of_sand), color, 20, 40, true, true));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_Home_of_the_Spice_Melange), color, 61, 45,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_Land_of_sand), color, 20, 40, true, true));
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_Home_of_the_Spice_Melange), color, 61, 45,
+                                              true, true, false));
+     addTrigger(std::make_unique<CutSceneSoundTrigger>(25, wind.get()));
+     if (bEnableVoice)
+@@ -153,9 +159,9 @@
+         std::make_unique<HoldPictureVideoEvent>(pHarvesters->getPicture(pHarvesters->getNumFrames() - 1).get(), 22));
+     addVideoEvent(
+         std::make_unique<FadeOutVideoEvent>(pHarvesters->getPicture(pHarvesters->getNumFrames() - 1).get(), 20));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_Spice_controls_the_Empire), color, 25, 40,
+-                                             true, true, false));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_Whoever_controls_Dune), color, 66, 55, true,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_Spice_controls_the_Empire), color, 25, 40,
++                                             true, true, false));
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_Whoever_controls_Dune), color, 66, 55, true,
+                                              true, false));
+     addTrigger(std::make_unique<CutSceneSoundTrigger>(45, carryallLanding.get()));
+     addTrigger(std::make_unique<CutSceneSoundTrigger>(79, harvester.get()));
+@@ -176,7 +182,7 @@
+ 
+     addVideoEvent(std::make_unique<FadeInVideoEvent>(pPalace->getPicture(0).get(), 20));
+     addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pPalace->getPicture(0).get(), 50));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_The_Emperor_has_proposed), color, 20, 48,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_The_Emperor_has_proposed), color, 20, 48,
+                                              true, true, false));
+     if (bEnableVoice)
+         addTrigger(std::make_unique<CutSceneSoundTrigger>(22, voice[Voice_The_Emperor].get()));
+@@ -195,11 +201,11 @@
+         std::make_unique<HoldPictureVideoEvent>(pImperator->getPicture(pImperator->getNumFrames() - 1).get(), 15));
+     addVideoEvent(
+         std::make_unique<FadeOutVideoEvent>(pImperator->getPicture(pImperator->getNumFrames() - 1).get(), 20));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_The_House_that_produces), sardaukarColor, 0,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_The_House_that_produces), sardaukarColor, 0,
+                                              52, true, true, false));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_There_are_no_set_territories),
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_There_are_no_set_territories),
+                                              sardaukarColor, 68, 30, true, true, false));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_And_no_rules_of_engagement), sardaukarColor,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_And_no_rules_of_engagement), sardaukarColor,
+                                              99, 30, true, true, false));
+     if (bEnableVoice)
+         addTrigger(std::make_unique<CutSceneSoundTrigger>(8, voice[Voice_The_House].get()));
+@@ -225,7 +231,7 @@
+     addVideoEvent(
+         std::make_unique<HoldPictureVideoEvent>(pStarport->getPicture(pStarport->getNumFrames() - 1).get(), 20));
+     addVideoEvent(std::make_unique<FadeOutVideoEvent>(pStarport->getPicture(pStarport->getNumFrames() - 1).get(), 20));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_Vast_armies_have_arrived), color, 25, 60,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_Vast_armies_have_arrived), color, 25, 60,
+                                              true, true, false));
+     addTrigger(std::make_unique<CutSceneSoundTrigger>(57, carryallLanding.get()));
+     if (bEnableVoice)
+@@ -236,7 +242,7 @@
+     startNewScene();
+ 
+     addVideoEvent(std::make_unique<HoldPictureVideoEvent>(nullptr, 80));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_Now_three_houses_fight), color, 0, 80, true,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_Now_three_houses_fight), color, 0, 80, true,
+                                              false, true));
+     if (bEnableVoice)
+         addTrigger(std::make_unique<CutSceneSoundTrigger>(10, voice[Voice_Now].get()));
+@@ -252,7 +258,7 @@
+     addVideoEvent(std::make_unique<WSAVideoEvent>(pAtreides.get()));
+     addVideoEvent(
+         std::make_unique<HoldPictureVideoEvent>(pAtreides->getPicture(pAtreides->getNumFrames() - 1).get(), 8));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_The_noble_Atreides), color, 25, 58, true,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_The_noble_Atreides), color, 25, 58, true,
+                                              true, false));
+     addTrigger(std::make_unique<CutSceneSoundTrigger>(21, gunshot.get()));
+     addTrigger(std::make_unique<CutSceneSoundTrigger>(31, glass.get()));
+@@ -268,7 +274,7 @@
+     startNewScene();
+ 
+     addVideoEvent(std::make_unique<WSAVideoEvent>(pOrdos.get()));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_The_insidious_Ordos), color, -2, 47, true,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_The_insidious_Ordos), color, -2, 47, true,
+                                              true, false));
+     addTrigger(std::make_unique<CutSceneSoundTrigger>(3, missle.get()));
+     addTrigger(std::make_unique<CutSceneSoundTrigger>(8, missle.get()));
+@@ -284,7 +290,7 @@
+     addVideoEvent(std::make_unique<WSAVideoEvent>(pHarkonnen.get()));
+     addVideoEvent(std::make_unique<FadeOutVideoEvent>(pHarkonnen->getPicture(pHarkonnen->getNumFrames() - 1).get(), 15,
+                                                       true, true));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_And_the_evil_Harkonnen), color, -2, 45,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_And_the_evil_Harkonnen), color, -2, 45,
+                                              true, true, false));
+     addTrigger(std::make_unique<CutSceneSoundTrigger>(0, gunshot.get()));
+     addTrigger(std::make_unique<CutSceneSoundTrigger>(5, blaster.get()));
+@@ -315,7 +321,7 @@
+     addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get()));
+     addVideoEvent(
+         std::make_unique<FadeOutVideoEvent>(pDestroyedTank->getPicture(pDestroyedTank->getNumFrames() - 1).get(), 15));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_Only_one_House_will_prevail), color, 18, 35,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_Only_one_House_will_prevail), color, 18, 35,
+                                              true, true, false));
+     if (bEnableVoice)
+         addTrigger(std::make_unique<CutSceneSoundTrigger>(21, voice[Voice_Only_one_house].get()));
+@@ -325,9 +331,9 @@
+     startNewScene();
+ 
+     addVideoEvent(std::make_unique<HoldPictureVideoEvent>(nullptr, 184));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_Your_battle_for_Dune_begins), color, 20, 45,
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_Your_battle_for_Dune_begins), color, 20, 45,
+                                              true, false, true));
+-    addTextEvent(std::make_unique<TextEvent>(intro_text.getString(IntroText_NOW), color, 68, 83, false, true, true));
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_NOW), color, 68, 83, false, true, true));
+     //    addTextEvent(std::make_unique<TextEvent>("",COLOR_BLACK,115,10,false,false,true));    // padding to give music
+     //    time to complete
+     if (bEnableVoice)
+--- a/src/CutScenes/Finale.cpp
++++ b/src/CutScenes/Finale.cpp
+@@ -95,6 +95,12 @@
+     const auto pIntroText =
+         std::make_unique<IndexedTextFile>(pFileManager->openFile("INTRO." + _("LanguageFileExtension")).get());
+ 
++    const auto subtitle = [&](int index) -> std::string {
++        const auto key = "Cutscene|INTRO|" + std::to_string(index);
++        const auto& translated = pTextManager->getLocalized(key);
++        return translated != key ? translated : pIntroText->getString(index);
++    };
++
+     const Uint32 color          = SDL2RGB(palette[houseToPaletteIndex[static_cast<int>(house)] + 1]);
+     const Uint32 sardaukarColor = SDL2RGB(palette[PALCOLOR_SARDAUKAR + 1]);
+ 
+@@ -108,9 +114,9 @@
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pPalace1->getPicture(0).get(), 52));
+             addVideoEvent(std::make_unique<WSAVideoEvent>(pPalace1.get()));
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pPalace1->getPicture(0).get(), 23));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_You_are_indeed_not_entirely),
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_You_are_indeed_not_entirely),
+                                                      color, 22, 47, false, true, false));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_You_have_lied_to_us), color, 70,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_You_have_lied_to_us), color, 70,
+                                                      60, true, true, false));
+             addTrigger(std::make_unique<CutSceneMusicTrigger>(0, MUSIC_FINALE_H));
+ 
+@@ -119,22 +125,22 @@
+             addVideoEvent(std::make_unique<WSAVideoEvent>(pImperator.get()));
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(
+                 pImperator->getPicture(pImperator->getNumFrames() - 1).get(), 3));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_What_lies_What_are),
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_What_lies_What_are),
+                                                      sardaukarColor, 2, 100, false, true, false));
+ 
+             startNewScene();
+ 
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pPalace1->getPicture(0).get(), 50));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_Your_lies_of_loyalty), color, 0,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_Your_lies_of_loyalty), color, 0,
+                                                      50, true, true, false));
+ 
+             startNewScene();
+ 
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pImperatorShocked->getPicture(0).get(), 45));
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pImperatorShocked->getPicture(1).get(), 15));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_A_crime_for_which_you), color, 2,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_A_crime_for_which_you), color, 2,
+                                                      38, true, false, false));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_with_your_life), color, 42, 100,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_with_your_life), color, 42, 100,
+                                                      false, false, false));
+ 
+             startNewScene();
+@@ -145,7 +151,7 @@
+                 std::make_unique<HoldPictureVideoEvent>(pPalace2->getPicture(pPalace2->getNumFrames() - 1).get(), 15));
+             addVideoEvent(
+                 std::make_unique<FadeOutVideoEvent>(pPalace2->getPicture(pPalace2->getNumFrames() - 1).get(), 20));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_NO_NO_NOOO), sardaukarColor, 10,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_NO_NO_NOOO), sardaukarColor, 10,
+                                                      30, false, true, false));
+             addTrigger(std::make_unique<CutSceneSoundTrigger>(10, click.get()));
+             addTrigger(std::make_unique<CutSceneSoundTrigger>(15, blaster.get()));
+@@ -162,7 +168,7 @@
+ 
+             addVideoEvent(std::make_unique<FadeInVideoEvent>(pPalace1->getPicture(0).get(), 20));
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pPalace1->getPicture(0).get(), 50));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_Greetings_Emperor), color, 15, 48,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_Greetings_Emperor), color, 15, 48,
+                                                      false, true, false));
+             addTrigger(std::make_unique<CutSceneMusicTrigger>(0, MUSIC_FINALE_A));
+ 
+@@ -171,7 +177,7 @@
+             addVideoEvent(std::make_unique<WSAVideoEvent>(pImperator.get()));
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(
+                 pImperator->getPicture(pImperator->getNumFrames() - 1).get(), 3));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_What_is_the_meaning),
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_What_is_the_meaning),
+                                                      sardaukarColor, 2, 100, false, false, false));
+ 
+             startNewScene();
+@@ -179,14 +185,14 @@
+             addVideoEvent(std::make_unique<WSAVideoEvent>(pPalace1.get()));
+             addVideoEvent(
+                 std::make_unique<HoldPictureVideoEvent>(pPalace1->getPicture(pPalace1->getNumFrames() - 1).get(), 25));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_You_are_formally_charged), color,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_You_are_formally_charged), color,
+                                                      0, 105, true, false, false));
+ 
+             startNewScene();
+ 
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pImperatorShocked->getPicture(0).get(), 34));
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pImperatorShocked->getPicture(1).get(), 20));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_The_House_shall_determine), color,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_The_House_shall_determine), color,
+                                                      2, 40, false, false, false));
+ 
+             startNewScene();
+@@ -197,7 +203,7 @@
+                 std::make_unique<HoldPictureVideoEvent>(pPalace2->getPicture(pPalace2->getNumFrames() - 1).get(), 30));
+             addVideoEvent(
+                 std::make_unique<FadeOutVideoEvent>(pPalace2->getPicture(pPalace2->getNumFrames() - 1).get(), 20));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_Until_then_you_shall_no), color,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_Until_then_you_shall_no), color,
+                                                      2, 48, false, true, false));
+ 
+         } break;
+@@ -207,7 +213,7 @@
+ 
+             addVideoEvent(std::make_unique<FadeInVideoEvent>(pPalace1->getPicture(0).get(), 20));
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pPalace1->getPicture(0).get(), 50));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_You_are_aware_Emperor), color, 22,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_You_are_aware_Emperor), color, 22,
+                                                      46, false, true, false));
+             addTrigger(std::make_unique<CutSceneMusicTrigger>(0, MUSIC_FINALE_O));
+ 
+@@ -216,7 +222,7 @@
+             addVideoEvent(std::make_unique<WSAVideoEvent>(pImperator.get()));
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(
+                 pImperator->getPicture(pImperator->getNumFrames() - 1).get(), 3));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_What_games_What_are_you),
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_What_games_What_are_you),
+                                                      sardaukarColor, 2, 100, false, true, false));
+ 
+             startNewScene();
+@@ -225,11 +231,11 @@
+             addVideoEvent(std::make_unique<WSAVideoEvent>(pPalace1.get()));
+             addVideoEvent(
+                 std::make_unique<HoldPictureVideoEvent>(pPalace1->getPicture(pPalace1->getNumFrames() - 1).get(), 65));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_I_am_referring_to_your_game),
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_I_am_referring_to_your_game),
+                                                      color, 2, 35, false, true, false));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_We_were_your_pawns_and_Dune),
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_We_were_your_pawns_and_Dune),
+                                                      color, 40, 45, true, true, false));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_We_have_decided_to_take), color,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_We_have_decided_to_take), color,
+                                                      88, 105, true, false, false));
+             addTrigger(std::make_unique<CutSceneSoundTrigger>(42, lizard.get()));
+             addTrigger(std::make_unique<CutSceneSoundTrigger>(62, lizard.get()));
+@@ -238,7 +244,7 @@
+ 
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pImperatorShocked->getPicture(0).get(), 29));
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pImperatorShocked->getPicture(1).get(), 20));
+-            addTextEvent(std::make_unique<TextEvent>(pIntroText->getString(FinaleText_You_are_to_be_our_pawn), color, 2,
++            addTextEvent(std::make_unique<TextEvent>(subtitle(FinaleText_You_are_to_be_our_pawn), color, 2,
+                                                      47, false, true, false));
+ 
+             startNewScene();
+--- a/src/CutScenes/Meanwhile.cpp
++++ b/src/CutScenes/Meanwhile.cpp
+@@ -53,6 +53,14 @@
+         textBaseIndex -= 2;
+     }
+ 
++    const auto subtitle = [&](int index) -> std::string {
++        // v1.0 stores two fewer ranks before this cutscene table.
++        const auto normalized = index + (dune_text.getNumStrings() == 335 ? 2 : 0);
++        const auto key = "Cutscene|MEANWHILE|" + std::to_string(normalized);
++        const auto& translated = pTextManager->getLocalized(key);
++        return translated != key ? translated : dune_text.getString(index);
++    };
++
+     const auto houseOfVisitor = (static_cast<int>(house) + 2) % 3;
+     const auto color          = SDL2RGB(palette[houseToPaletteIndex[static_cast<int>(house)] + 1]);
+     const auto sardaukarColor = SDL2RGB(palette[PALCOLOR_SARDAUKAR + 1]);
+@@ -66,7 +74,7 @@
+ 
+         addVideoEvent(std::make_unique<HoldPictureVideoEvent>(nullptr, 45));
+         addTextEvent(
+-            std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_At_the_Emperor_s_Palace),
++            std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_At_the_Emperor_s_Palace),
+                                         color, 0, 42, true, true, true));
+         addTrigger(std::make_unique<CutSceneMusicTrigger>(0, MUSIC_MEANWHILE));
+ 
+@@ -74,10 +82,10 @@
+ 
+         addVideoEvent(std::make_unique<HoldPictureVideoEvent>(
+             pMeanwhile->getPicture(meanwhileFrame[static_cast<int>(house)]).get(), 75));
+-        addTextEvent(std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_You_of_all_people),
++        addTextEvent(std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_You_of_all_people),
+                                                  sardaukarColor, 0, 45, true, true, false));
+         addTextEvent(
+-            std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_Yes_your_excellency_I),
++            std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_Yes_your_excellency_I),
+                                         visitorColor, 45, 30, true, false, false));
+ 
+         startNewScene();
+@@ -85,7 +93,7 @@
+         addVideoEvent(std::make_unique<WSAVideoEvent>(pImperator.get()));
+         addVideoEvent(
+             std::make_unique<HoldPictureVideoEvent>(pImperator->getPicture(pImperator->getNumFrames() - 1).get(), 3));
+-        addTextEvent(std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_You_let_the),
++        addTextEvent(std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_You_let_the),
+                                                  sardaukarColor, 3, 100, false, false, false));
+ 
+         startNewScene();
+@@ -93,9 +101,9 @@
+             pMeanwhile->getPicture(meanwhileFrame[static_cast<int>(house)]).get(), 75));
+         addVideoEvent(std::make_unique<FadeOutVideoEvent>(
+             pMeanwhile->getPicture(meanwhileFrame[static_cast<int>(house)]).get(), 20));
+-        addTextEvent(std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_I_did_not_let),
++        addTextEvent(std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_I_did_not_let),
+                                                  visitorColor, 0, 35, true, false, false));
+-        addTextEvent(std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_I_will_not_allow),
++        addTextEvent(std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_I_will_not_allow),
+                                                  sardaukarColor, 37, 38, false, true, false));
+ 
+     } else {
+@@ -106,7 +114,7 @@
+ 
+         addVideoEvent(std::make_unique<HoldPictureVideoEvent>(nullptr, 45));
+         addTextEvent(std::make_unique<TextEvent>(
+-            dune_text.getString(textBaseIndex + MeanwhileText_At_the_Emperor_s_Palace_on_Dune), color, 0, 42, true,
++            subtitle(textBaseIndex + MeanwhileText_At_the_Emperor_s_Palace_on_Dune), color, 0, 42, true,
+             true, true));
+         addTrigger(std::make_unique<CutSceneMusicTrigger>(0, MUSIC_MEANWHILE));
+ 
+@@ -115,12 +123,12 @@
+ 
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(
+                 pMeanwhile->getPicture(meanwhileFrame[static_cast<int>(house)]).get(), 130));
+-            addTextEvent(std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_Fools),
++            addTextEvent(std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_Fools),
+                                                      sardaukarColor, 0, 45, true, false, false));
+             addTextEvent(
+-                std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_And_still_you_fail),
++                std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_And_still_you_fail),
+                                             sardaukarColor, 50, 45, false, false, false));
+-            addTextEvent(std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_But_excell),
++            addTextEvent(std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_But_excell),
+                                                      visitorColor, 100, 30, true, false, false));
+ 
+             startNewScene();
+@@ -131,7 +139,7 @@
+             addVideoEvent(
+                 std::make_unique<FadeOutVideoEvent>(pImperator->getPicture(pImperator->getNumFrames() - 1).get(), 20));
+             addTextEvent(
+-                std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_Enough_Together_we_must),
++                std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_Enough_Together_we_must),
+                                             sardaukarColor, 3, 42, false, true, false));
+         } else {
+             startNewScene();
+@@ -139,9 +147,9 @@
+             addVideoEvent(std::make_unique<HoldPictureVideoEvent>(
+                 pMeanwhile->getPicture(meanwhileFrame[static_cast<int>(house)]).get(), 80));
+             addTextEvent(std::make_unique<TextEvent>(
+-                dune_text.getString(textBaseIndex + MeanwhileText_The_Ordos_were_not_supposed), sardaukarColor, 0, 45,
++                subtitle(textBaseIndex + MeanwhileText_The_Ordos_were_not_supposed), sardaukarColor, 0, 45,
+                 true, true, false));
+-            addTextEvent(std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_Your_highness),
++            addTextEvent(std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_Your_highness),
+                                                      visitorColor, 46, 35, true, false, false));
+ 
+             startNewScene();
+@@ -152,10 +160,10 @@
+                 std::make_unique<FadeOutVideoEvent>(pImperator->getPicture(pImperator->getNumFrames() - 1).get(), 20));
+ 
+             addTextEvent(std::make_unique<TextEvent>(
+-                dune_text.getString(textBaseIndex + MeanwhileText_No_more_explanations), sardaukarColor, 3,
++                subtitle(textBaseIndex + MeanwhileText_No_more_explanations), sardaukarColor, 3,
+                 (house == HOUSETYPE::HOUSE_ORDOS) ? 21 : 11, false, false, false));
+             addTextEvent(
+-                std::make_unique<TextEvent>(dune_text.getString(textBaseIndex + MeanwhileText_Only_together_will_we),
++                std::make_unique<TextEvent>(subtitle(textBaseIndex + MeanwhileText_Only_together_will_we),
+                                             sardaukarColor, (house == HOUSETYPE::HOUSE_ORDOS) ? 28 : 18,
+                                             (house == HOUSETYPE::HOUSE_ORDOS) ? 39 : 49, false, true, false));
+         }
+--- a/src/Menu/OptionsMenu.cpp
++++ b/src/Menu/OptionsMenu.cpp
+@@ -456,7 +456,7 @@
+ 
+         auto appendRes = [&](int x, int y) {
+             const auto can_fit = std::any_of(availScreenRes.begin(), availScreenRes.end(),
+-                                             [&](const auto& screenRes) { return screenRes.x > x && screenRes.y > y; });
++                                             [&](const auto& screenRes) { return screenRes.x >= x && screenRes.y >= y; });
+ 
+             if (can_fit)
+                 addResolution(Coord{x, y});
+@@ -464,6 +464,10 @@
+ 
+         appendRes(640, 480);
+         appendRes(800, 600);
++        appendRes(960, 720);
++        appendRes(1280, 720);
++        appendRes(1280, 960);
++        appendRes(1440, 900);
+         appendRes(1024, 768);
+         appendRes(1280, 1024);
+         appendRes(1600, 900);
