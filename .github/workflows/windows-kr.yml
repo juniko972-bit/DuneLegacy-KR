@@ -108,22 +108,37 @@ jobs:
           $new = $old.Replace($needle, $extra + "`n" + $needle)
           [IO.File]::WriteAllText((Resolve-Path $file), $new, [Text.UTF8Encoding]::new($false))
           # Retain all archived vcpkg port SHA512 checks; no package version changes.
+      - name: Use release-only static libraries without compiler-specific LTCG
+        shell: pwsh
+        run: |
+          $triplet = 'source/external/vcpkg/vcpkg/triplets/community/x64-windows-kr-static.cmake'
+          @'
+          set(VCPKG_TARGET_ARCHITECTURE x64)
+          set(VCPKG_CRT_LINKAGE static)
+          set(VCPKG_LIBRARY_LINKAGE static)
+          set(VCPKG_BUILD_TYPE release)
+          '@ | Set-Content -Encoding ascii $triplet
+          $file = 'source/CMakeLists.txt'
+          $old = [IO.File]::ReadAllText((Resolve-Path $file))
+          $new = $old.Replace('set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)', 'set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)')
+          if ($old -eq $new) { throw 'Expected upstream IPO setting not found' }
+          [IO.File]::WriteAllText((Resolve-Path $file), $new, [Text.UTF8Encoding]::new($false))
       - name: Restore dependency build cache
         uses: actions/cache/restore@v4
         with:
           path: C:/Users/runneradmin/AppData/Local/vcpkg/archives
-          key: dune-sdl2-vcpkg-x64-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: dune-sdl2-vcpkg-x64-
+          key: dune-sdl2-vcpkg-x64-noltcg-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: dune-sdl2-vcpkg-x64-noltcg-
       - name: Build SDL2 x64 with upstream release preset
         shell: cmd
         run: |
           call "%VSDEVCMD_PATH%" -host_arch=x64 -arch=x64 -startdir=none
           if errorlevel 1 exit /b 1
-          cmake -G Ninja --preset windows-x64-release -S "%GITHUB_WORKSPACE%\source" -B "%GITHUB_WORKSPACE%\build"
+          cmake -G Ninja --preset windows-x64-release -DVCPKG_TARGET_TRIPLET=x64-windows-kr-static -S "%GITHUB_WORKSPACE%\source" -B "%GITHUB_WORKSPACE%\build"
           if errorlevel 1 exit /b 1
-          cmake --build "%GITHUB_WORKSPACE%\build" --parallel 2
+          cmake --build "%GITHUB_WORKSPACE%\build" --parallel 2 || exit /b 1
           if errorlevel 1 exit /b 1
-          ctest --test-dir "%GITHUB_WORKSPACE%\build" --output-on-failure
+          ctest --test-dir "%GITHUB_WORKSPACE%\build" --output-on-failure || exit /b 1
           if errorlevel 1 exit /b 1
           dumpbin /dependents "%GITHUB_WORKSPACE%\build\src\dunelegacy.exe"
       - name: Save dependency build cache
@@ -131,7 +146,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: C:/Users/runneradmin/AppData/Local/vcpkg/archives
-          key: dune-sdl2-vcpkg-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          key: dune-sdl2-vcpkg-x64-noltcg-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Stage exe and provenance
         shell: pwsh
         run: |
