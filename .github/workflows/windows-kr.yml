@@ -1,0 +1,77 @@
+name: Dune Legacy KR SDL2 x64
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Mentat-UTF8-source.patch'
+      - '.github/workflows/windows-kr.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kr
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: henricj/dunelegacy
+          ref: v0.96.4-0.1.4
+          fetch-depth: 0
+          submodules: recursive
+          path: source
+          persist-credentials: false
+      - name: Apply UTF-8 Mentat overlay
+        shell: pwsh
+        run: |
+          $patch = Join-Path $env:GITHUB_WORKSPACE 'kr/Mentat-UTF8-source.patch'
+          Set-Location source
+          git apply --check $patch
+          if ($LASTEXITCODE -ne 0) { throw 'Patch check failed' }
+          git apply $patch
+          if ($LASTEXITCODE -ne 0) { throw 'Patch application failed' }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Patch whitespace check failed' }
+          git rev-parse HEAD
+      - name: Select tools
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC x64 not found' }
+          "VSDEVCMD_PATH=$vs\Common7\Tools\VsDevCmd.bat" >> $env:GITHUB_ENV
+          $cmakeZip = Join-Path $env:RUNNER_TEMP 'cmake-3.27.9.zip'
+          Invoke-WebRequest 'https://github.com/Kitware/CMake/releases/download/v3.27.9/cmake-3.27.9-windows-x86_64.zip' -OutFile $cmakeZip
+          Expand-Archive $cmakeZip -DestinationPath $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\cmake-3.27.9-windows-x86_64\bin" >> $env:GITHUB_PATH
+      - name: Build SDL2 x64 with upstream release preset
+        shell: cmd
+        run: |
+          call "%VSDEVCMD_PATH%" -host_arch=x64 -arch=x64 -startdir=none
+          if errorlevel 1 exit /b 1
+          cmake -G Ninja --preset windows-x64-release -S "%GITHUB_WORKSPACE%\source" -B "%GITHUB_WORKSPACE%\build"
+          if errorlevel 1 exit /b 1
+          cmake --build "%GITHUB_WORKSPACE%\build" --parallel 2
+          if errorlevel 1 exit /b 1
+          ctest --test-dir "%GITHUB_WORKSPACE%\build" --output-on-failure
+          if errorlevel 1 exit /b 1
+          dumpbin /dependents "%GITHUB_WORKSPACE%\build\src\dunelegacy.exe"
+      - name: Stage exe and provenance
+        shell: pwsh
+        run: |
+          $exe = 'build/src/dunelegacy.exe'
+          if (!(Test-Path $exe -PathType Leaf)) { throw 'Missing executable' }
+          New-Item -ItemType Directory -Path artifact
+          Copy-Item $exe artifact/dunelegacy.exe
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $commit = git -C source rev-parse HEAD
+          $patchHash = (Get-FileHash kr/Mentat-UTF8-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{version='0.5'; upstream='v0.96.4-0.1.4'; upstreamCommit=$commit; sha256=$hash; patchSha256=$patchHash} | ConvertTo-Json | Set-Content -Encoding utf8 artifact/build-info.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DuneLegacy-KR-v05-x64
+          path: artifact/
+          if-no-files-found: error
