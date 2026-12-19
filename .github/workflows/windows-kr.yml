@@ -11,6 +11,7 @@ on:
       - 'Intro-Logo-source.patch'
       - 'Intro-Sync-source.patch'
       - 'KR-Cheat-source.patch'
+      - 'KR-Final-Polish-source.patch'
       - '.github/workflows/windows-kr.yml'
 permissions:
   contents: read
@@ -75,6 +76,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cheat patch check failed' }
           git apply $cheatPatch
           if ($LASTEXITCODE -ne 0) { throw 'Cheat patch application failed' }
+          $polishPatch = Join-Path $env:GITHUB_WORKSPACE 'kr/KR-Final-Polish-source.patch'
+          git apply --check $polishPatch
+          if ($LASTEXITCODE -ne 0) { throw 'Final polish patch check failed' }
+          git apply $polishPatch
+          if ($LASTEXITCODE -ne 0) { throw 'Final polish patch application failed' }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Patch whitespace check failed' }
           git rev-parse HEAD
@@ -206,9 +212,10 @@ jobs:
           $logoPatchHash = (Get-FileHash kr/Intro-Logo-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
           $syncPatchHash = (Get-FileHash kr/Intro-Sync-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
           $cheatPatchHash = (Get-FileHash kr/KR-Cheat-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
-          @{version='1.2'; cheatPatchSha256=$cheatPatchHash; syncPatchSha256=$syncPatchHash; logoPatchSha256=$logoPatchHash; audioPatchSha256=$audioPatchHash; upstream='v0.96.4-0.1.4'; upstreamCommit=$commit; sha256=$hash; patchSha256=$patchHash; uiPatchSha256=$uiPatchHash; displayPatchSha256=$displayPatchHash; timingPatchSha256=$timingPatchHash} | ConvertTo-Json | Set-Content -Encoding utf8 artifact/build-info.json
+          $polishPatchHash = (Get-FileHash kr/KR-Final-Polish-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{version='2.0'; polishPatchSha256=$polishPatchHash; cheatPatchSha256=$cheatPatchHash; syncPatchSha256=$syncPatchHash; logoPatchSha256=$logoPatchHash; audioPatchSha256=$audioPatchHash; upstream='v0.96.4-0.1.4'; upstreamCommit=$commit; sha256=$hash; patchSha256=$patchHash; uiPatchSha256=$uiPatchHash; displayPatchSha256=$displayPatchHash; timingPatchSha256=$timingPatchHash} | ConvertTo-Json | Set-Content -Encoding utf8 artifact/build-info.json
       - uses: actions/upload-artifact@v4
         with:
-          name: DuneLegacy-KR-v12-x64
+          name: DuneLegacy-KR-v20-x64
           path: artifact/
           if-no-files-found: error
