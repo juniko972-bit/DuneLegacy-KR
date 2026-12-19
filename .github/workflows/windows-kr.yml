@@ -9,6 +9,7 @@ on:
       - 'Timing-Region-source.patch'
       - 'ADL-Timing-source.patch'
       - 'Intro-Logo-source.patch'
+      - 'Intro-Sync-source.patch'
       - '.github/workflows/windows-kr.yml'
 permissions:
   contents: read
@@ -63,6 +64,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Intro logo patch check failed' }
           git apply $logoPatch
           if ($LASTEXITCODE -ne 0) { throw 'Intro logo patch application failed' }
+          $syncPatch = Join-Path $env:GITHUB_WORKSPACE 'kr/Intro-Sync-source.patch'
+          git apply --check $syncPatch
+          if ($LASTEXITCODE -ne 0) { throw 'Intro sync patch check failed' }
+          git apply $syncPatch
+          if ($LASTEXITCODE -ne 0) { throw 'Intro sync patch application failed' }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Patch whitespace check failed' }
           git rev-parse HEAD
@@ -192,9 +198,10 @@ jobs:
           $timingPatchHash = (Get-FileHash kr/Timing-Region-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
           $audioPatchHash = (Get-FileHash kr/ADL-Timing-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
           $logoPatchHash = (Get-FileHash kr/Intro-Logo-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
-          @{version='1.0.1'; logoPatchSha256=$logoPatchHash; audioPatchSha256=$audioPatchHash; upstream='v0.96.4-0.1.4'; upstreamCommit=$commit; sha256=$hash; patchSha256=$patchHash; uiPatchSha256=$uiPatchHash; displayPatchSha256=$displayPatchHash; timingPatchSha256=$timingPatchHash} | ConvertTo-Json | Set-Content -Encoding utf8 artifact/build-info.json
+          $syncPatchHash = (Get-FileHash kr/Intro-Sync-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{version='1.0.2'; syncPatchSha256=$syncPatchHash; logoPatchSha256=$logoPatchHash; audioPatchSha256=$audioPatchHash; upstream='v0.96.4-0.1.4'; upstreamCommit=$commit; sha256=$hash; patchSha256=$patchHash; uiPatchSha256=$uiPatchHash; displayPatchSha256=$displayPatchHash; timingPatchSha256=$timingPatchHash} | ConvertTo-Json | Set-Content -Encoding utf8 artifact/build-info.json
       - uses: actions/upload-artifact@v4
         with:
-          name: DuneLegacy-KR-v101-x64
+          name: DuneLegacy-KR-v102-x64
           path: artifact/
           if-no-files-found: error

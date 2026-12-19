@@ -1,0 +1,257 @@
+--- a/src/FileClasses/music/XMIPlayer.cpp
++++ b/src/FileClasses/music/XMIPlayer.cpp
+@@ -64,6 +64,7 @@
+     }
+ 
+     /* currently unused:
++        DUNE0.XMI/4
+         DUNE1.XMI/2 and DUNE10.XMI/2
+     */
+ 
+@@ -140,11 +141,6 @@
+                     break;
+             }
+ 
+-        } break;
+-
+-        case MUSIC_INTRO_LOGO: {
+-            filename = "DUNE0.XMI";
+-            musicNum = 4;
+         } break;
+ 
+         case MUSIC_INTRO: {
+@@ -333,7 +329,7 @@
+ 
+         music = Mix_LoadMUS(tmpFilename.u8string().c_str());
+         if (music != nullptr) {
+-            if (Mix_PlayMusic(music, musicType == MUSIC_INTRO_LOGO ? 0 : -1) == -1) {
++            if (Mix_PlayMusic(music, musicType == MUSIC_INTRO ? 0 : -1) == -1) {
+                 sdl2::log_info("XMIPlayer: Playing music failed: %s", SDL_GetError());
+             } else {
+                 Mix_VolumeMusic(musicVolume);
+--- a/src/FileClasses/music/DirectoryPlayer.cpp
++++ b/src/FileClasses/music/DirectoryPlayer.cpp
+@@ -61,10 +61,6 @@
+ }
+ 
+ void DirectoryPlayer::changeMusic(MUSICTYPE musicType) {
+-    // No dedicated logo cue exists in custom music playlists.
+-    if (musicType == MUSIC_INTRO_LOGO)
+-        return;
+-
+     int musicNum                   = -1;
+     std::filesystem::path filename = "";
+ 
+--- a/src/FileClasses/music/ADLPlayer.cpp
++++ b/src/FileClasses/music/ADLPlayer.cpp
+@@ -40,6 +40,7 @@
+     }
+ 
+     /* currently unused:
++        DUNE0.ADL/4
+         DUNE1.ADL/2 and DUNE10.ADL/2
+     */
+ 
+@@ -116,11 +117,6 @@
+                     break;
+             }
+ 
+-        } break;
+-
+-        case MUSIC_INTRO_LOGO: {
+-            filename = "DUNE0.ADL";
+-            musicNum = 4;
+         } break;
+ 
+         case MUSIC_INTRO: {
+--- a/include/FileClasses/music/MusicPlayer.h
++++ b/include/FileClasses/music/MusicPlayer.h
+@@ -46,7 +46,6 @@
+     MUSIC_FINALE_O,   /*!< Ordos finale cutscene background music. */
+     MUSIC_NUM_MUSIC_TYPES,
+ 
+-    MUSIC_INTRO_LOGO = 0xFE, /*!< One-shot opening logo cue, not a playlist category. */
+     MUSIC_RANDOM = 0xFF /*!< Random music (attack music or peace music) */
+ } MUSICTYPE;
+ 
+--- a/include/CutScenes/WSAVideoEvent.h
++++ b/include/CutScenes/WSAVideoEvent.h
+@@ -32,7 +32,7 @@
+         \param  bCenterVertical     true = center the video vertically on the screen, false = blit the video frames at
+        the top of the screen (default is true)
+     */
+-    WSAVideoEvent(Wsafile* pWsafile, bool bCenterVertical = true);
++    WSAVideoEvent(Wsafile* pWsafile, bool bCenterVertical = true, int frameDelayMs = 170);
+ 
+     /// destructor
+     ~WSAVideoEvent() override;
+@@ -55,6 +55,7 @@
+     sdl2::texture_ptr pStreamingTexture; ///< the texture used for rendering from
+     bool bCenterVertical; ///< true = center the video vertically on the screen, false = blit the video frames at the
+                           ///< top of the screen
++    int frameDelayMs; ///< frame interval in milliseconds
+ };
+ 
+ #endif // WSAVIDEOEVENT_H
+--- a/src/CutScenes/WSAVideoEvent.cpp
++++ b/src/CutScenes/WSAVideoEvent.cpp
+@@ -21,8 +21,8 @@
+ #include <misc/Scaler.h>
+ #include <misc/draw_util.h>
+ 
+-WSAVideoEvent::WSAVideoEvent(Wsafile* pWsafile, bool bCenterVertical)
+-    : currentFrame(0), pWsafile(pWsafile), bCenterVertical(bCenterVertical) {
++WSAVideoEvent::WSAVideoEvent(Wsafile* pWsafile, bool bCenterVertical, int frameDelayMs)
++    : currentFrame(0), pWsafile(pWsafile), bCenterVertical(bCenterVertical), frameDelayMs(frameDelayMs) {
+ 
+     pStreamingTexture = sdl2::texture_ptr{SDL_CreateTexture(renderer, SCREEN_FORMAT, SDL_TEXTUREACCESS_STREAMING,
+                                                             2 * pWsafile->getWidth(), 2 * pWsafile->getHeight())};
+@@ -43,8 +43,7 @@
+ 
+     currentFrame++;
+ 
+-    // return (int) (1000.0/pWsafile->getFps());
+-    return 170;
++    return frameDelayMs;
+ }
+ 
+ bool WSAVideoEvent::isFinished() {
+--- a/src/CutScenes/Intro.cpp
++++ b/src/CutScenes/Intro.cpp
+@@ -104,12 +104,12 @@
+ 
+     startNewScene();
+ 
+-    // Short opening cue and the original title voice; leave the main intro music at scene two.
+-    addTrigger(std::make_unique<CutSceneMusicTrigger>(0, MUSIC_INTRO_LOGO));
++    // Begin the continuous original intro score at the title scene.
++    addTrigger(std::make_unique<CutSceneMusicTrigger>(0, MUSIC_INTRO));
+     if (bEnableVoice && voice[Voice_Dune_title])
+         addTrigger(std::make_unique<CutSceneSoundTrigger>(40, voice[Voice_Dune_title].get()));
+ 
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pDuneText.get(), false));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pDuneText.get(), false, 100));
+     addVideoEvent(
+         std::make_unique<HoldPictureVideoEvent>(pDuneText->getPicture(pDuneText->getNumFrames() - 1).get(), 30, false));
+     addVideoEvent(
+@@ -125,12 +125,11 @@
+     startNewScene();
+ 
+     addVideoEvent(std::make_unique<FadeInVideoEvent>(pPlanet->getPicture(0).get(), 20));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pPlanet.get()));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pPlanet.get(), true, 145));
+     addVideoEvent(std::make_unique<HoldPictureVideoEvent>(pPlanet->getPicture(pPlanet->getNumFrames() - 1).get(), 20));
+     addVideoEvent(std::make_unique<FadeOutVideoEvent>(pPlanet->getPicture(pPlanet->getNumFrames() - 1).get(), 20));
+     addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_The_planet_Arrakis), color, 20, 60, true,
+                                              true, false));
+-    addTrigger(std::make_unique<CutSceneMusicTrigger>(25, MUSIC_INTRO));
+     if (bEnableVoice)
+         addTrigger(std::make_unique<CutSceneSoundTrigger>(25, voice[Voice_The_Planet_Arrakis].get()));
+     if (bEnableVoice)
+@@ -139,7 +138,7 @@
+     startNewScene();
+ 
+     addVideoEvent(std::make_unique<FadeInVideoEvent>(pSandstorm->getPicture(0).get(), 20));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pSandstorm.get()));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pSandstorm.get(), true, 100));
+     addVideoEvent(
+         std::make_unique<HoldPictureVideoEvent>(pSandstorm->getPicture(pSandstorm->getNumFrames() - 1).get(), 50));
+     addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_Land_of_sand), color, 20, 40, true, true));
+@@ -159,7 +158,7 @@
+ 
+     addVideoEvent(std::make_unique<CrossBlendVideoEvent>(pSandstorm->getPicture(pSandstorm->getNumFrames() - 1).get(),
+                                                          pHarvesters->getPicture(0).get()));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pHarvesters.get()));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pHarvesters.get(), true, 170));
+     addVideoEvent(
+         std::make_unique<HoldPictureVideoEvent>(pHarvesters->getPicture(pHarvesters->getNumFrames() - 1).get(), 22));
+     addVideoEvent(
+@@ -198,10 +197,10 @@
+ 
+     startNewScene();
+ 
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pImperator.get()));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pImperator.get(), true, 160));
+     addVideoEvent(
+         std::make_unique<HoldPictureVideoEvent>(pImperator->getPicture(pImperator->getNumFrames() - 1).get(), 30));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pImperator.get()));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pImperator.get(), true, 160));
+     addVideoEvent(
+         std::make_unique<HoldPictureVideoEvent>(pImperator->getPicture(pImperator->getNumFrames() - 1).get(), 15));
+     addVideoEvent(
+@@ -232,7 +231,7 @@
+     startNewScene();
+ 
+     addVideoEvent(std::make_unique<FadeInVideoEvent>(pStarport->getPicture(0).get(), 20));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pStarport.get()));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pStarport.get(), true, 145));
+     addVideoEvent(
+         std::make_unique<HoldPictureVideoEvent>(pStarport->getPicture(pStarport->getNumFrames() - 1).get(), 20));
+     addVideoEvent(std::make_unique<FadeOutVideoEvent>(pStarport->getPicture(pStarport->getNumFrames() - 1).get(), 20));
+@@ -260,7 +259,7 @@
+ 
+     startNewScene();
+ 
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pAtreides.get()));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pAtreides.get(), true, 100));
+     addVideoEvent(
+         std::make_unique<HoldPictureVideoEvent>(pAtreides->getPicture(pAtreides->getNumFrames() - 1).get(), 8));
+     addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_The_noble_Atreides), color, 25, 58, true,
+@@ -278,7 +277,7 @@
+ 
+     startNewScene();
+ 
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pOrdos.get()));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pOrdos.get(), true, 170));
+     addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_The_insidious_Ordos), color, -2, 47, true,
+                                              true, false));
+     addTrigger(std::make_unique<CutSceneSoundTrigger>(3, missle.get()));
+@@ -292,7 +291,7 @@
+ 
+     startNewScene();
+ 
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pHarkonnen.get()));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pHarkonnen.get(), true, 115));
+     addVideoEvent(std::make_unique<FadeOutVideoEvent>(pHarkonnen->getPicture(pHarkonnen->getNumFrames() - 1).get(), 15,
+                                                       true, true));
+     addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_And_the_evil_Harkonnen), color, -2, 45,
+@@ -314,16 +313,16 @@
+     startNewScene();
+ 
+     addVideoEvent(std::make_unique<FadeInVideoEvent>(pDestroyedTank->getPicture(0).get(), 15, true, true));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get()));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get()));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get()));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get()));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get()));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get()));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get()));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get()));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get()));
+-    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get()));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get(), true, 170));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get(), true, 170));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get(), true, 170));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get(), true, 170));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get(), true, 170));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get(), true, 170));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get(), true, 170));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get(), true, 170));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get(), true, 170));
++    addVideoEvent(std::make_unique<WSAVideoEvent>(pDestroyedTank.get(), true, 170));
+     addVideoEvent(
+         std::make_unique<FadeOutVideoEvent>(pDestroyedTank->getPicture(pDestroyedTank->getNumFrames() - 1).get(), 15));
+     addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_Only_one_House_will_prevail), color, 18, 35,
+@@ -335,10 +334,10 @@
+ 
+     startNewScene();
+ 
+-    addVideoEvent(std::make_unique<HoldPictureVideoEvent>(nullptr, 184));
++    addVideoEvent(std::make_unique<HoldPictureVideoEvent>(nullptr, 102));
+     addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_Your_battle_for_Dune_begins), color, 20, 45,
+                                              true, false, true));
+-    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_NOW), color, 68, 83, false, true, true));
++    addTextEvent(std::make_unique<TextEvent>(subtitle(IntroText_NOW), color, 68, 34, false, true, true));
+     //    addTextEvent(std::make_unique<TextEvent>("",COLOR_BLACK,115,10,false,false,true));    // padding to give music
+     //    time to complete
+     if (bEnableVoice)
