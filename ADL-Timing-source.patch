@@ -1,0 +1,27 @@
+--- a/src/FileClasses/adl/sound_adlib.cpp
++++ b/src/FileClasses/adl/sound_adlib.cpp
+@@ -120,10 +120,9 @@
+     int readBuffer(int16* buffer, const int numSamples) {
+         int32 samplesLeft = numSamples;
+         memset(buffer, 0, sizeof(int16) * numSamples);
+-        // Why does this make things sound more like the original game running under DOSBox?  Why 8?
+-        constexpr auto scale = 8;
++        // ADL sequences advance at 72 Hz, independently of PCM sample rate.
+         while (samplesLeft) {
+-            if (_samplesTillCallback < scale) {
++            if (_samplesTillCallback == 0) {
+                 callback();
+                 _samplesTillCallback += _samplesPerCallback;
+                 _samplesTillCallbackRemainder += _samplesPerCallbackRemainder;
+@@ -133,9 +132,9 @@
+                 }
+             }
+ 
+-            const int32 render = std::min(samplesLeft, _samplesTillCallback / scale);
++            const int32 render = std::min(samplesLeft, _samplesTillCallback);
+             samplesLeft -= render;
+-            _samplesTillCallback -= render * scale;
++            _samplesTillCallback -= render;
+             // YM3812UpdateOne(_adlib, buffer, render);
+             opl->update(buffer, render);
+             buffer += render * 2;
