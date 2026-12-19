@@ -1,0 +1,36 @@
+name: Collect upstream SDL2 support data
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/package-support.yml'
+permissions:
+  contents: read
+jobs:
+  support:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Download public upstream release and select engine support files
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/henricj/dunelegacy/releases/download/v0.96.4-0.1.4/dunelegacy-x64-v0.96.4-0.1.4.zip'
+          Invoke-WebRequest -Uri $url -OutFile release.zip
+          if ((Get-Item release.zip).Length -ne 3586701) { throw 'Unexpected source release size' }
+          Expand-Archive release.zip unpack
+          $exes = @(Get-ChildItem unpack -Recurse -File -Filter dunelegacy.exe)
+          if ($exes.Count -ne 1) { throw 'Unexpected upstream layout' }
+          $base = $exes[0].Directory.FullName
+          New-Item -ItemType Directory support | Out-Null
+          foreach ($name in @('LEGACY.PAK','GFXHD.PAK','OPENSD2.PAK','locale','maps')) {
+              Copy-Item -LiteralPath (Join-Path $base $name) -Destination (Join-Path support $name) -Recurse
+          }
+          $allowed = @('LEGACY.PAK','GFXHD.PAK','OPENSD2.PAK')
+          $unexpected = @(Get-ChildItem support -Recurse -File -Filter '*.PAK' | Where-Object { $_.Name -notin $allowed })
+          if ($unexpected.Count) { throw 'Unexpected PAK found' }
+          @{source=$url; sha256=(Get-FileHash release.zip -Algorithm SHA256).Hash.ToLowerInvariant()} | ConvertTo-Json | Set-Content -Encoding utf8 support/upstream-support.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upstream-engine-support
+          path: support/
+          if-no-files-found: error
