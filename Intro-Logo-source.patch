@@ -1,0 +1,110 @@
+--- a/include/CutScenes/Intro.h
++++ b/include/CutScenes/Intro.h
+@@ -124,6 +124,8 @@
+ 
+         Voice_Now_Now,
+ 
++        Voice_Dune_title,
++
+         Voice_NUM_ENTRIES
+     };
+     /// \endcond
+--- a/src/CutScenes/Intro.cpp
++++ b/src/CutScenes/Intro.cpp
+@@ -44,7 +44,7 @@
+     "KING.VOC",    "PROPOSED.VOC", "EACHHOME.VOC", "EHOUSE.VOC", "EPRODUCE.VOC", "EMOST.VOC",    "ECONTROL.VOC",
+     "ENOSET.VOC",  "ETERRIT.VOC",  "EANDNO.VOC",   "ERULES.VOC", "VAST.VOC",     "ARRIVED.VOC",  "ANDNOW.VOC",
+     "3HOUSES.VOC", "CONTROL4.VOC", "OFDUNE.VOC",   "NOBLE.VOC",  "INSID.VOC",    "ORD.VOC",      "EVIL.VOC",
+-    "HARK.VOC",    "HOUSE2.VOC",   "PREVAIL.VOC",  "YOUR.VOC",   "BATTLE.VOC",   "BEGINS.VOC",   "NOW.VOC"};
++    "HARK.VOC",    "HOUSE2.VOC",   "PREVAIL.VOC",  "YOUR.VOC",   "BATTLE.VOC",   "BEGINS.VOC",   "NOW.VOC", "DUNE.VOC"};
+ 
+ Intro::Intro() {
+ 
+@@ -104,6 +104,11 @@
+ 
+     startNewScene();
+ 
++    // Short opening cue and the original title voice; leave the main intro music at scene two.
++    addTrigger(std::make_unique<CutSceneMusicTrigger>(0, MUSIC_INTRO_LOGO));
++    if (bEnableVoice && voice[Voice_Dune_title])
++        addTrigger(std::make_unique<CutSceneSoundTrigger>(40, voice[Voice_Dune_title].get()));
++
+     addVideoEvent(std::make_unique<WSAVideoEvent>(pDuneText.get(), false));
+     addVideoEvent(
+         std::make_unique<HoldPictureVideoEvent>(pDuneText->getPicture(pDuneText->getNumFrames() - 1).get(), 30, false));
+--- a/include/FileClasses/music/MusicPlayer.h
++++ b/include/FileClasses/music/MusicPlayer.h
+@@ -46,6 +46,7 @@
+     MUSIC_FINALE_O,   /*!< Ordos finale cutscene background music. */
+     MUSIC_NUM_MUSIC_TYPES,
+ 
++    MUSIC_INTRO_LOGO = 0xFE, /*!< One-shot opening logo cue, not a playlist category. */
+     MUSIC_RANDOM = 0xFF /*!< Random music (attack music or peace music) */
+ } MUSICTYPE;
+ 
+--- a/src/FileClasses/music/ADLPlayer.cpp
++++ b/src/FileClasses/music/ADLPlayer.cpp
+@@ -40,7 +40,6 @@
+     }
+ 
+     /* currently unused:
+-        DUNE0.ADL/4
+         DUNE1.ADL/2 and DUNE10.ADL/2
+     */
+ 
+@@ -117,6 +116,11 @@
+                     break;
+             }
+ 
++        } break;
++
++        case MUSIC_INTRO_LOGO: {
++            filename = "DUNE0.ADL";
++            musicNum = 4;
+         } break;
+ 
+         case MUSIC_INTRO: {
+--- a/src/FileClasses/music/XMIPlayer.cpp
++++ b/src/FileClasses/music/XMIPlayer.cpp
+@@ -64,7 +64,6 @@
+     }
+ 
+     /* currently unused:
+-        DUNE0.XMI/4
+         DUNE1.XMI/2 and DUNE10.XMI/2
+     */
+ 
+@@ -141,6 +140,11 @@
+                     break;
+             }
+ 
++        } break;
++
++        case MUSIC_INTRO_LOGO: {
++            filename = "DUNE0.XMI";
++            musicNum = 4;
+         } break;
+ 
+         case MUSIC_INTRO: {
+@@ -329,7 +333,7 @@
+ 
+         music = Mix_LoadMUS(tmpFilename.u8string().c_str());
+         if (music != nullptr) {
+-            if (Mix_PlayMusic(music, -1) == -1) {
++            if (Mix_PlayMusic(music, musicType == MUSIC_INTRO_LOGO ? 0 : -1) == -1) {
+                 sdl2::log_info("XMIPlayer: Playing music failed: %s", SDL_GetError());
+             } else {
+                 Mix_VolumeMusic(musicVolume);
+--- a/src/FileClasses/music/DirectoryPlayer.cpp
++++ b/src/FileClasses/music/DirectoryPlayer.cpp
+@@ -61,6 +61,10 @@
+ }
+ 
+ void DirectoryPlayer::changeMusic(MUSICTYPE musicType) {
++    // No dedicated logo cue exists in custom music playlists.
++    if (musicType == MUSIC_INTRO_LOGO)
++        return;
++
+     int musicNum                   = -1;
+     std::filesystem::path filename = "";
+ 
