@@ -1,0 +1,19 @@
+name: KR Launcher Windows Tests
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'launcher/**'
+      - '.github/workflows/launcher-test.yml'
+permissions:
+  contents: read
+jobs:
+  config-tests:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test config recovery with Windows PowerShell 5.1
+        shell: powershell
+        run: ./launcher/source/tests/Test-Config-Recovery.ps1 -PackageRoot ./launcher
