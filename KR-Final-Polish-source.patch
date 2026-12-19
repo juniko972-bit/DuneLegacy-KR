@@ -1,0 +1,231 @@
+diff --git a/include/KRCheat.h b/include/KRCheat.h
+index 1770ed4..0aa601a 100644
+--- a/include/KRCheat.h
++++ b/include/KRCheat.h
+@@ -59,10 +59,23 @@ inline uint32_t updateFlags(uint32_t flags, Action action) {
+     }
+ }
+ 
++// Reconstruct flags in command execution order, including disabled intervals.
++struct HistoryState {
++    bool enabled = true; // Legacy saves may begin with the original hidden cheat enabled.
++    uint32_t flags = 0;
++    void apply(Action action) {
++        if (action == Action::Enable) enabled = true;
++        else if (action == Action::Disable) { enabled = false; flags = 0; }
++        else if (enabled) flags = updateFlags(flags, action);
++    }
++};
++
+ inline int grantAmount(int balance, int request) {
+     // Keep grants within a conservative range for fixed point credit accounting.
+     constexpr int cap = 30000;
+-    return request > 0 && balance < cap ? (request < cap - balance ? request : cap - balance) : 0;
++    if (request <= 0 || balance >= cap) return 0;
++    const auto room = static_cast<int64_t>(cap) - balance;
++    return request < room ? request : static_cast<int>(room);
+ }
+ } // namespace kr_cheat
+ #endif
+diff --git a/src/CommandManager.cpp b/src/CommandManager.cpp
+index 59ff818..f0574e6 100644
+--- a/src/CommandManager.cpp
++++ b/src/CommandManager.cpp
+@@ -165,12 +165,12 @@ void CommandManager::executeCommands(const GameContext& context, uint32_t CycleN
+ }
+ 
+ uint32_t CommandManager::krFlagsBefore(uint32_t cycle, uint8_t playerID) const {
+-    uint32_t flags = 0;
++    kr_cheat::HistoryState state;
+     for (uint32_t i = 0; i < cycle && i < timeslot.size(); ++i) {
+         for (const auto& command : timeslot[i]) {
+             if (command.getPlayerID() == playerID)
+-                flags = kr_cheat::updateFlags(flags, command.getKrCheatAction());
++                state.apply(command.getKrCheatAction());
+         }
+     }
+-    return flags;
++    return state.flags;
+ }
+diff --git a/src/MapEditor/MapEditorInterface.cpp b/src/MapEditor/MapEditorInterface.cpp
+index 0f04daf..9e6a311 100644
+--- a/src/MapEditor/MapEditorInterface.cpp
++++ b/src/MapEditor/MapEditorInterface.cpp
+@@ -30,6 +30,7 @@
+ #include <globals.h>
+ 
+ #include <FileClasses/GFXManager.h>
++#include <FileClasses/TextManager.h>
+ #include <Game.h>
+ #include <House.h>
+ #include <ScreenBorder.h>
+@@ -619,7 +620,7 @@ MapEditorInterface::MapEditorInterface(MapEditor* pMapEditor)
+     editorModeUnits_HBox6.addWidget(HSpacer::create(2));
+ 
+     editorModeUnits_SpecialUnit.setToggleButton(true);
+-    editorModeUnits_SpecialUnit.setTooltipText("Special");
++    editorModeUnits_SpecialUnit.setTooltipText(_("Special"));
+     editorModeUnits_SpecialUnit.setOnClick([this] { onUnitButton(Unit_Special); });
+     editorModeUnits_HBox6.addWidget(&editorModeUnits_SpecialUnit);
+ 
+@@ -648,7 +649,7 @@ MapEditorInterface::MapEditorInterface(MapEditor* pMapEditor)
+     // bottom bar (structure edit)
+     structureDetailsHBox.addWidget(HSpacer::create(4));
+     structureDetailsHealthLabel.setTextFontSize(12);
+-    structureDetailsHealthLabel.setText("Health:");
++    structureDetailsHealthLabel.setText(_("Health:"));
+     structureDetailsHBox.addWidget(&structureDetailsHealthLabel, 0.1);
+ 
+     for (int i = 1; i <= 256; i++) {
+diff --git a/src/MapEditor/PlayerSettingsWindow.cpp b/src/MapEditor/PlayerSettingsWindow.cpp
+index 7de0558..b5e9b0e 100644
+--- a/src/MapEditor/PlayerSettingsWindow.cpp
++++ b/src/MapEditor/PlayerSettingsWindow.cpp
+@@ -114,8 +114,8 @@ PlayerSettingsWindow::PlayerSettingsWindow(MapEditor* pMapEditor, HOUSETYPE curr
+         playerWidgets[i].playerHBox.addWidget(&playerWidgets[i].teamLabel);
+ 
+         if (pMapEditor->getMapVersion() < 2) {
+-            playerWidgets[i].teamDropDownBox.addEntry("Human", 0);
+-            playerWidgets[i].teamDropDownBox.addEntry("CPU", 1);
++            playerWidgets[i].teamDropDownBox.addEntry(_("Human"), 0);
++            playerWidgets[i].teamDropDownBox.addEntry(_("CPU"), 1);
+ 
+             if (playerInfo.brain == "Human") {
+                 playerWidgets[i].teamDropDownBox.setSelectedItem(0);
+@@ -123,12 +123,12 @@ PlayerSettingsWindow::PlayerSettingsWindow(MapEditor* pMapEditor, HOUSETYPE curr
+                 playerWidgets[i].teamDropDownBox.setSelectedItem(1);
+             }
+         } else {
+-            playerWidgets[i].teamDropDownBox.addEntry("Team1", 0);
+-            playerWidgets[i].teamDropDownBox.addEntry("Team2", 1);
+-            playerWidgets[i].teamDropDownBox.addEntry("Team3", 2);
+-            playerWidgets[i].teamDropDownBox.addEntry("Team4", 3);
+-            playerWidgets[i].teamDropDownBox.addEntry("Team5", 4);
+-            playerWidgets[i].teamDropDownBox.addEntry("Team6", 5);
++            playerWidgets[i].teamDropDownBox.addEntry(_("Team1"), 0);
++            playerWidgets[i].teamDropDownBox.addEntry(_("Team2"), 1);
++            playerWidgets[i].teamDropDownBox.addEntry(_("Team3"), 2);
++            playerWidgets[i].teamDropDownBox.addEntry(_("Team4"), 3);
++            playerWidgets[i].teamDropDownBox.addEntry(_("Team5"), 4);
++            playerWidgets[i].teamDropDownBox.addEntry(_("Team6"), 5);
+ 
+             for (int j = 0; j < 6; j++) {
+                 if (playerWidgets[i].teamDropDownBox.getEntry(j) == playerInfo.brain) {
+diff --git a/src/Menu/AboutMenu.cpp b/src/Menu/AboutMenu.cpp
+index cbb01f1..917db0b 100644
+--- a/src/Menu/AboutMenu.cpp
++++ b/src/Menu/AboutMenu.cpp
+@@ -20,6 +20,7 @@
+ #include <globals.h>
+ 
+ #include <FileClasses/GFXManager.h>
++#include <FileClasses/TextManager.h>
+ 
+ AboutMenu::AboutMenu() {
+     // set up window
+@@ -48,8 +49,7 @@ AboutMenu::AboutMenu() {
+     dest3.y    = dest3.y + getHeight(pMenuButtonBorder) / 2 + 59;
+     windowWidget.addWidget(&buttonBorder, dest3);
+ 
+-    text.setText("Written by\n   Anthony Cole,\n      Richard Schaller,\n         Stefan van der Wel\n            and "
+-                 "many others!\n");
++    text.setText(_("Written by") + "\n   Anthony Cole,\n      Richard Schaller,\n         Stefan van der Wel\n            " + _("and many others!") + "\n");
+     text.setAlignment(Alignment_Left);
+     windowWidget.addWidget(&text, Point((getRendererWidth() - 160) / 2, getRendererHeight() / 2 + 70), Point(170, 110));
+ }
+diff --git a/src/Menu/CustomGamePlayers.cpp b/src/Menu/CustomGamePlayers.cpp
+index 1be2c72..ad77bc5 100644
+--- a/src/Menu/CustomGamePlayers.cpp
++++ b/src/Menu/CustomGamePlayers.cpp
+@@ -474,9 +474,9 @@ void CustomGamePlayers::update() {
+             const auto secondsLeft = 1s + (startGameTime - dune::dune_clock::now());
+             if (lastSecondLeft != secondsLeft) {
+                 lastSecondLeft = secondsLeft;
+-                addInfoMessage("Starting game in "
++                addInfoMessage(_("Starting game in ")
+                                + std::to_string(std::chrono::duration_cast<std::chrono::seconds>(secondsLeft).count())
+-                               + "...");
++                               + _(" seconds..."));
+             }
+         }
+     }
+@@ -1157,7 +1157,7 @@ void CustomGamePlayers::onPeerDisconnected(const std::string& playername, bool b
+ 
+         checkPlayerBoxes();
+ 
+-        addInfoMessage(playername + " disconnected!");
++        addInfoMessage(playername + _(" disconnected!"));
+     }
+ }
+ 
+diff --git a/src/Menu/MultiPlayerMenu.cpp b/src/Menu/MultiPlayerMenu.cpp
+index df73091..8259522 100644
+--- a/src/Menu/MultiPlayerMenu.cpp
++++ b/src/Menu/MultiPlayerMenu.cpp
+@@ -25,16 +25,16 @@ MultiPlayerMenu::MultiPlayerMenu() {
+ 
+     windowWidget.addWidget(&mainVBox, Point(24, 23), Point(getRendererWidth() - 48, getRendererHeight() - 46));
+ 
+-    captionLabel.setText("Multiplayer Game");
++    captionLabel.setText(_("Multiplayer Game"));
+     captionLabel.setAlignment(Alignment_HCenter);
+     mainVBox.addWidget(&captionLabel, 24);
+     mainVBox.addWidget(VSpacer::create(24));
+ 
+-    connectHBox.addWidget(Label::create("Host:"), 50);
++    connectHBox.addWidget(Label::create(_("Host:")), 50);
+     connectHostTextBox.setText("localhost");
+     connectHBox.addWidget(&connectHostTextBox);
+     connectHBox.addWidget(HSpacer::create(20));
+-    connectHBox.addWidget(Label::create("Port:"), 50);
++    connectHBox.addWidget(Label::create(_("Port:")), 50);
+     connectPortTextBox.setText(std::to_string(DEFAULT_PORT));
+     connectHBox.addWidget(&connectPortTextBox, 90);
+     connectHBox.addWidget(HSpacer::create(20));
+@@ -320,24 +320,24 @@ void MultiPlayerMenu::onGameServerInfoList(const std::list<GameServerInfo>& game
+ void MultiPlayerMenu::onMetaServerError(int errorcause, const std::string& errorMessage) {
+     switch (errorcause) {
+         case METASERVERCOMMAND_ADD: {
+-            openWindow(MsgBox::create("MetaServer error on adding game server:\n" + errorMessage));
++            openWindow(MsgBox::create(_("MetaServer error on adding game server:\n") + errorMessage));
+         } break;
+ 
+         case METASERVERCOMMAND_UPDATE: {
+-            openWindow(MsgBox::create("MetaServer error on updating game server:\n" + errorMessage));
++            openWindow(MsgBox::create(_("MetaServer error on updating game server:\n") + errorMessage));
+         } break;
+ 
+         case METASERVERCOMMAND_REMOVE: {
+-            openWindow(MsgBox::create("MetaServer error on removing game server:\n" + errorMessage));
++            openWindow(MsgBox::create(_("MetaServer error on removing game server:\n") + errorMessage));
+         } break;
+ 
+         case METASERVERCOMMAND_LIST: {
+-            openWindow(MsgBox::create("MetaServer error on list game servers:\n" + errorMessage));
++            openWindow(MsgBox::create(_("MetaServer error on list game servers:\n") + errorMessage));
+         } break;
+ 
+         case METASERVERCOMMAND_EXIT:
+         default: {
+-            openWindow(MsgBox::create("MetaServer error:\n" + errorMessage));
++            openWindow(MsgBox::create(_("MetaServer error:\n") + errorMessage));
+         } break;
+     }
+ }
+diff --git a/src/Menu/OptionsMenu.cpp b/src/Menu/OptionsMenu.cpp
+index 2574536..7a8ef7d 100644
+--- a/src/Menu/OptionsMenu.cpp
++++ b/src/Menu/OptionsMenu.cpp
+@@ -145,9 +145,9 @@ OptionsMenu::OptionsMenu() : currentGameOptions(settings.gameOptions) {
+     resolutionDropDownBox.setOnSelectionChange([this](auto interactive) { onChangeOption(interactive); });
+     resolutionHBox.addWidget(&resolutionDropDownBox, 130);
+     resolutionHBox.addWidget(Spacer::create(), 5);
+-    zoomlevelDropDownBox.addEntry("Zoom 1x", 0);
+-    zoomlevelDropDownBox.addEntry("Zoom 2x", 1);
+-    zoomlevelDropDownBox.addEntry("Zoom 3x", 2);
++    zoomlevelDropDownBox.addEntry(_("Zoom 1x"), 0);
++    zoomlevelDropDownBox.addEntry(_("Zoom 2x"), 1);
++    zoomlevelDropDownBox.addEntry(_("Zoom 3x"), 2);
+     zoomlevelDropDownBox.setSelectedItem(settings.video.preferredZoomLevel);
+     zoomlevelDropDownBox.setOnSelectionChange([this](auto interactive) { onChangeOption(interactive); });
+     resolutionHBox.addWidget(&zoomlevelDropDownBox, 72);
