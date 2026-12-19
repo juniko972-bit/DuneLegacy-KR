@@ -1,0 +1,167 @@
+--- a/src/CutScenes/CutScene.cpp
++++ b/src/CutScenes/CutScene.cpp
+@@ -25,6 +25,8 @@
+ #include <globals.h>
+ #include <sand.h>
+ 
++#include <algorithm>
++
+ CutScene::CutScene() : quiting(false) { }
+ 
+ CutScene::~CutScene() {
+@@ -36,43 +38,52 @@
+ 
+ void CutScene::run() {
+     SDL_Event event;
++    bool closeRequested = false;
++
++    auto handleEvent = [&](const SDL_Event& input) {
++        if (input.type == SDL_QUIT) {
++            closeRequested = true;
++            quiting = true;
++        } else if (input.type == SDL_KEYDOWN &&
++                   (input.key.keysym.sym == SDLK_SPACE || input.key.keysym.sym == SDLK_ESCAPE)) {
++            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
++            SDL_RenderClear(renderer);
++            Dune_RenderPresent(renderer);
++            quiting = true;
++        }
++    };
+ 
+     while (!quiting) {
++        // Pump window/input events even when drawing took longer than a frame.
++        while (!quiting && SDL_PollEvent(&event))
++            handleEvent(event);
++        if (quiting)
++            break;
++
+         const auto frameStart = dune::dune_clock::now();
++        // The scene can return zero while waiting for the final music to end.
++        const auto nextFrameTime = std::max(20, draw());
++        const auto frameDone = frameStart + std::chrono::milliseconds{nextFrameTime};
+ 
+-        const auto nextFrameTime = draw();
+-
+-        const auto frameDone = std::chrono::milliseconds{nextFrameTime} + frameStart;
+-
+-        for (;;) {
++        while (!quiting) {
+             const auto now = dune::dune_clock::now();
+-
+             if (now >= frameDone)
+                 break;
+ 
+-            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(now - frameDone).count();
++            // Remaining duration must be deadline minus current time, not vice versa.
++            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(frameDone - now).count();
++            const auto timeout = static_cast<int>(std::clamp(remaining, decltype(remaining){1},
++                                                              decltype(remaining){1000}));
++            if (SDL_WaitEventTimeout(&event, timeout))
++                handleEvent(event);
++        }
++    }
+ 
+-            if (remaining < 1 || remaining > 1000)
+-                break;
+-
+-            if (!SDL_WaitEventTimeout(&event, static_cast<int>(remaining)))
+-                continue;
+-
+-            // check the events
+-            switch (event.type) {
+-                case (SDL_KEYDOWN): // Look for a keypress
+-                {
+-                    if ((event.key.keysym.sym == SDLK_SPACE) || (event.key.keysym.sym == SDLK_ESCAPE)) {
+-                        // Fixes some flickering
+-                        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+-                        SDL_RenderClear(renderer);
+-                        Dune_RenderPresent(renderer);
+-                        quiting = true;
+-                    }
+-                }
+-                default: break;
+-            }
+-        }
++    // Let the next menu/game event loop process an actual window-close request.
++    if (closeRequested) {
++        SDL_Event closeEvent{};
++        closeEvent.type = SDL_QUIT;
++        SDL_PushEvent(&closeEvent);
+     }
+ }
+ 
+--- a/src/Menu/MapChoice.cpp
++++ b/src/Menu/MapChoice.cpp
+@@ -378,6 +378,12 @@
+ 
+     INIFile RegionINI(pFileManager->openFile(filename).get());
+ 
++    const auto localizedRegionText = [](const std::string& original) -> std::string {
++        const auto key = "MapRegion|" + original;
++        const auto& translated = pTextManager->getLocalized(key);
++        return translated != key ? translated : original;
++    };
++
+     piecePosition[0].x = 0;
+     piecePosition[0].y = 0;
+ 
+@@ -467,7 +473,7 @@
+             std::string str = convertCP850ToUTF8(RegionINI.getStringValue(strSection, key));
+             if (!str.empty()) {
+                 TGroup::TText tmp;
+-                tmp.message = str;
++                tmp.message = localizedRegionText(str);
+                 tmp.region  = j;
+                 group[i].text.push_back(tmp);
+             } else {
+@@ -477,7 +483,7 @@
+                 std::string str = convertCP850ToUTF8(RegionINI.getStringValue(strSection, key));
+                 if (!str.empty()) {
+                     TGroup::TText tmp;
+-                    tmp.message = str;
++                    tmp.message = localizedRegionText(str);
+                     tmp.region  = j;
+                     group[i].text.push_back(tmp);
+                 }
+--- a/src/Menu/CampaignStatsMenu.cpp
++++ b/src/Menu/CampaignStatsMenu.cpp
+@@ -477,7 +477,7 @@
+     }
+ 
+     if (currentGame->areCheatsEnabled()) {
+-        rank = "Cheater";
++        rank = _("Cheater");
+     } else {
+ 
+         if (totalScore >= 1400)
+--- a/src/Menu/CustomGameStatsMenu.cpp
++++ b/src/Menu/CustomGameStatsMenu.cpp
+@@ -94,7 +94,7 @@
+         Uint32 textcolor     = SDL2RGB(palette[houseToPaletteIndex[i] + 3]);
+         Uint32 progresscolor = SDL2RGB(palette[houseToPaletteIndex[i] + 1]);
+ 
+-        curHouseStat.houseName.setText(_("House") + " " + getHouseNameByNumber(static_cast<HOUSETYPE>(i)));
++        curHouseStat.houseName.setText(_("House") + " " + _(getHouseNameByNumber(static_cast<HOUSETYPE>(i))));
+         curHouseStat.houseName.setTextColor(textcolor);
+         curHouseStat.houseHBox.addWidget(&curHouseStat.houseName, 145);
+         curHouseStat.houseHBox.addWidget(Spacer::create(), 5);
+--- a/src/Menu/CustomGamePlayers.cpp
++++ b/src/Menu/CustomGamePlayers.cpp
+@@ -1304,7 +1304,7 @@
+         if (house == HOUSETYPE::HOUSE_INVALID) {
+             houseDropDownBox.addEntry(_("Random"), static_cast<int>(HOUSETYPE::HOUSE_INVALID));
+         } else {
+-            houseDropDownBox.addEntry(getHouseNameByNumber(house), static_cast<int>(house));
++            houseDropDownBox.addEntry(_(getHouseNameByNumber(house)), static_cast<int>(house));
+         }
+ 
+         if (bSelect) {
+@@ -1338,7 +1338,7 @@
+                     currentItemIndex++;
+                 } else {
+                     if (h == static_cast<int>(house)) {
+-                        houseDropDownBox.insertEntry(currentItemIndex, getHouseNameByNumber(static_cast<HOUSETYPE>(h)),
++                        houseDropDownBox.insertEntry(currentItemIndex, _(getHouseNameByNumber(static_cast<HOUSETYPE>(h))),
+                                                      h);
+ 
+                         if (bSelect) {
