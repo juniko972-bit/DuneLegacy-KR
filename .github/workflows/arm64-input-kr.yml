@@ -21,6 +21,8 @@ jobs:
             apt-get -o Acquire::Check-Valid-Until=false update
             apt-get install -y --no-install-recommends gcc libc6-dev libsdl2-dev binutils
             gcc -shared -fPIC -Wall -Wextra -O2 /work/arm64/krpad.c -o /work/input-output/libkrpad.so -ldl
+            gcc -Wall -Wextra /work/arm64/krpad_test.c -o /tmp/krpad_test -lSDL2
+            SDL_VIDEODRIVER=dummy LD_PRELOAD=/work/input-output/libkrpad.so /tmp/krpad_test > /work/input-output/input-test.txt
             readelf -h /work/input-output/libkrpad.so > /work/input-output/ELF-header.txt
             readelf -V /work/input-output/libkrpad.so > /work/input-output/GLIBC-versions.txt
             '
