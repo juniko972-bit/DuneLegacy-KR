@@ -1,0 +1,31 @@
+name: Dune Legacy KR R36S v1.2
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/arm64-v12.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kr
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: henricj/dunelegacy
+          ref: v0.96.4-0.1.4
+          submodules: recursive
+          path: source
+          persist-credentials: false
+      - name: Build glibc 2.28 ARM64 executable
+        run: docker run --rm -v "$PWD:/work" debian:buster bash /work/kr/arm64/build-v12.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dunelegacy-kr-r36s-v12
+          path: arm-output
+          if-no-files-found: error
