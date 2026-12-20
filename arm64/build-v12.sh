@@ -87,3 +87,7 @@ cat ldd.txt
 
 cd /work/arm-output
 gcc -shared -fPIC -Wall -Wextra -O2 -I"$PREFIX/include" /work/kr/arm64/krpad-v12.c -o libkrpad.so -ldl
+gcc -Wall -Wextra -I"$PREFIX/include" /work/kr/arm64/krpad-v12-test.c -o /tmp/krpad-v12-test -L"$PREFIX/lib" -lSDL2
+SDL_VIDEODRIVER=dummy LD_PRELOAD=/work/arm-output/libkrpad.so /tmp/krpad-v12-test > krpad-v12-test.txt
+readelf -h libkrpad.so > krpad-ELF-header.txt
+readelf -V libkrpad.so > krpad-GLIBC-versions.txt
