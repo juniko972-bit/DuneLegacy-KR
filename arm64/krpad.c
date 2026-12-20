@@ -7,6 +7,20 @@
 static int (*real_poll)(SDL_Event*);
 static int (*real_wait)(SDL_Event*, int);
 static int busy;
+static unsigned key_logs;
+__attribute__((constructor)) static void krpad_loaded(void) {
+    fprintf(stderr,"[KRPad] v0.3 loaded (virtual cursor focus enabled)\n");
+}
+Uint32 SDL_GetWindowFlags(SDL_Window *window) {
+    static Uint32 (*real_flags)(SDL_Window *);
+    if (!real_flags) real_flags = dlsym(RTLD_NEXT,"SDL_GetWindowFlags");
+    if (!real_flags) return 0;
+    Uint32 f=real_flags(window);
+    if (window && !(f & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))) {
+        f |= SDL_WINDOW_MOUSE_FOCUS;
+    }
+    return f;
+}
 static int held[4], clicked[2];
 static int x, y, w, h, positioned;
 static Uint32 win_id, last_move;
@@ -80,6 +94,7 @@ static int translate(SDL_Event *e) {
     for (int i=0;i<4;i++) {
         if (e->key.keysym.sym == directions[i]) {
             int initial = down && !held[i];
+            if (initial && key_logs++ < 12) fprintf(stderr,"[KRPad] direction %d\n",i);
             held[i] = down;
             return initial ? move(e,1) : 0;
         }
@@ -88,6 +103,7 @@ static int translate(SDL_Event *e) {
         if (e->key.keysym.sym == buttons[i]) {
             if (clicked[i] == down || !bounds()) return 0;
             clicked[i] = down;
+            if (down && key_logs++ < 12) fprintf(stderr,"[KRPad] click %d\n",i);
             if (!positioned) { x=w/2; y=h/2; positioned=1; }
             memset(e,0,sizeof *e);
             e->button.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
