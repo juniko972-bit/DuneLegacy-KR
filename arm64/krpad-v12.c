@@ -87,6 +87,7 @@ static TTF_Font *(*font_open)(const char*,int);
 static void (*font_close)(TTF_Font*);
 static SDL_Surface *(*font_render)(TTF_Font*,const char*,SDL_Color);
 static int osk, osk_shift, osk_sel, ctrl_down, shift_down, combo_latch, consume_enter_up;
+static SDL_Keycode cheat_menu_key_up;
 static SDL_Renderer *osk_renderer;
 static SDL_Texture *osk_tex[2][40], *osk_title, *osk_help;
 static const char *const osk_labels[2][40] = {
@@ -197,23 +198,39 @@ static int osk_handle(SDL_Event *e) {
     if(!ctrl_down || !shift_down) combo_latch=0;
     if(!osk && down && ctrl_down && shift_down && !combo_latch && (k==SDLK_LCTRL || k==SDLK_LSHIFT)) {
         combo_latch=1;
+        memset(held,0,sizeof held);
         return osk_key(e,SDLK_F7);
     }
     if(k==SDLK_RETURN && !down && consume_enter_up) { consume_enter_up=0; return 0; }
-    if(down && k==SDLK_RETURN && shift_down && !ctrl_down && !osk) {
+    if(down && k==SDLK_RETURN && shift_down && !ctrl_down && !osk && !clicked[0] && !clicked[1]) {
         if(e->key.repeat) return 0;
         osk=1; osk_sel=0; osk_shift=0; consume_enter_up=1;
         memset(held,0,sizeof held);
         return 0;
     }
-    if(!osk) return -1;
+    if(!osk) {
+        if(!down && k==cheat_menu_key_up) { cheat_menu_key_up=SDLK_UNKNOWN; return 0; }
+        SDL_Window *win = SDL_GetWindowFromID(e->key.windowID ? e->key.windowID : win_id);
+        if(win && SDL_GetWindowData(win,"kr.cheat.menu")) {
+            if(k==SDLK_F1 || k==SDLK_F2 || k==SDLK_F3 || k==SDLK_F4) {
+                const SDL_Keycode keys[]={SDLK_UP,SDLK_DOWN,SDLK_LEFT,SDLK_RIGHT};
+                return osk_key(e,keys[k-SDLK_F1]);
+            }
+            if(k==SDLK_F5 || k==SDLK_F6) {
+                if(!down || e->key.repeat) return 0;
+                cheat_menu_key_up=k;
+                return osk_key(e,k==SDLK_F5 ? SDLK_RETURN : SDLK_ESCAPE);
+            }
+        }
+        return -1;
+    }
     if(!down) return 0;
     if(k==SDLK_F1 || k==SDLK_UP) osk_sel=(osk_sel+30)%40;
     else if(k==SDLK_F2 || k==SDLK_DOWN) osk_sel=(osk_sel+10)%40;
     else if(k==SDLK_F3 || k==SDLK_LEFT) osk_sel=(osk_sel/10)*10+(osk_sel+9)%10;
     else if(k==SDLK_F4 || k==SDLK_RIGHT) osk_sel=(osk_sel/10)*10+(osk_sel+1)%10;
     else if(k==SDLK_ESCAPE) { osk=0; return 0; }
-    else if(k==SDLK_RETURN) { osk=0; consume_enter_up=1; return osk_key(e,SDLK_RETURN); }
+    else if(k==SDLK_RETURN && !e->key.repeat && !consume_enter_up) { osk=0; consume_enter_up=1; return osk_key(e,SDLK_RETURN); }
     else if(k==SDLK_F6) return osk_key(e,SDLK_BACKSPACE);
     else if(k==SDLK_F5 && !e->key.repeat) {
         if(osk_sel==37) osk_shift=!osk_shift;
