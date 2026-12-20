@@ -1,0 +1,30 @@
+name: Dune Legacy KR handheld input bridge
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/arm64-input-kr.yml'
+      - 'arm64/krpad.c'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile portable ARM64 input bridge
+        run: |
+          mkdir -p input-output
+          docker run --rm -v "$PWD:/work" debian:buster bash -ceu '
+            printf "%s\n" "deb http://archive.debian.org/debian buster main" "deb http://archive.debian.org/debian-security buster/updates main" >/etc/apt/sources.list
+            rm -f /etc/apt/sources.list.d/*
+            apt-get -o Acquire::Check-Valid-Until=false update
+            apt-get install -y --no-install-recommends gcc libc6-dev libsdl2-dev binutils
+            gcc -shared -fPIC -Wall -Wextra -O2 /work/arm64/krpad.c -o /work/input-output/libkrpad.so -ldl
+            readelf -h /work/input-output/libkrpad.so > /work/input-output/ELF-header.txt
+            readelf -V /work/input-output/libkrpad.so > /work/input-output/GLIBC-versions.txt
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krpad-arm64
+          path: input-output
