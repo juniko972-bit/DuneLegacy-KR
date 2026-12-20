@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euxo pipefail
 cd /work
-printf '%s\n' 'deb http://archive.debian.org/debian buster main' > /etc/apt/sources.list
+printf '%s\n' 'deb http://archive.debian.org/debian buster main' 'deb http://archive.debian.org/debian-security buster/updates main' > /etc/apt/sources.list
 rm -f /etc/apt/sources.list.d/*
 apt-get -o Acquire::Check-Valid-Until=false update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential git ca-certificates curl python3 ninja-build pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxss-dev libxxf86vm-dev libegl1-mesa-dev libgles2-mesa-dev libgbm-dev libdrm-dev libasound2-dev libudev-dev libfreetype6-dev libsoxr-dev libpng-dev libogg-dev libvorbis-dev
