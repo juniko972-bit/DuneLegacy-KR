@@ -21,6 +21,7 @@ int main(void) {
     assert(win);
     SDL_Renderer *r=SDL_CreateRenderer(win,-1,SDL_RENDERER_SOFTWARE);
     assert(r);
+    assert(SDL_GetWindowFlags(win) & SDL_WINDOW_MOUSE_FOCUS);
     assert(SDL_RenderSetLogicalSize(r,640,480)==0);
     SDL_Event e;
     assert(wait_type(SDL_MOUSEMOTION,&e));
@@ -41,5 +42,5 @@ int main(void) {
     key(SDLK_RETURN,1,SDL_GetWindowID(win));
     assert(wait_type(SDL_KEYDOWN,&e)); assert(e.key.keysym.sym==SDLK_RETURN);
     SDL_DestroyRenderer(r); SDL_DestroyWindow(win); SDL_Quit();
-    puts("KRPad tests passed: centered cursor, hold/repeat, both mouse buttons, enter passthrough");
+    puts("KRPad tests passed: virtual mouse focus, centered cursor, hold/repeat, both mouse buttons, enter passthrough");
 }
