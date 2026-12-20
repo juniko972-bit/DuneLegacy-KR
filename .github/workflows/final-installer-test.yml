@@ -1,4 +1,4 @@
-name: Validate v2.0 Final offline installer
+name: Validate v2.1 Final offline installer
 on:
   push:
     paths:
@@ -17,9 +17,9 @@ jobs:
           $installer = @'
           $ErrorActionPreference = 'Stop'
           $root = $PSScriptRoot
-          $target = Join-Path $root 'Game-KR-v2.0-Final'
+          $target = Join-Path $root 'Game-KR-v2.1-Final'
           if (Get-Process dunelegacy -ErrorAction SilentlyContinue) { throw 'Close Dune Legacy first.' }
-          if (Test-Path -LiteralPath $target) { throw 'Game-KR-v2.0-Final already exists. Run RUN-KR.cmd, or move the game folder elsewhere before reinstalling.' }
+          if (Test-Path -LiteralPath $target) { throw 'Game-KR-v2.1-Final already exists. Run RUN-KR.cmd, or move the game folder elsewhere before reinstalling.' }
           function Hash([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
           $files = Get-Content -LiteralPath (Join-Path $root 'package-sha256.json') -Raw -Encoding UTF8 | ConvertFrom-Json
           foreach ($item in $files.PSObject.Properties) {
@@ -35,7 +35,7 @@ jobs:
               }
           }
           $orig = $null
-          foreach ($candidate in @((Join-Path $root 'Original-PAK'), (Join-Path $root 'Game-KR-v2.0'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v2.0'), (Join-Path $root 'Game-KR-v1.2'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v1.2'), (Join-Path $root 'Game-KR-v1.1'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v1.1'), (Join-Path $root 'Game-KR-v1.0.2'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v1.0.2'), (Join-Path $root 'Game-KR-v1.0.1'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v1.0.1'), (Join-Path $root 'Game-KR-v1.0'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v1.0'), (Join-Path $root 'Game-KR-Stable'), (Join-Path (Split-Path $root -Parent) 'Game-KR-Stable'), (Join-Path $root 'Game-KR-v01'), $root)) {
+          foreach ($candidate in @((Join-Path $root 'Original-PAK'), (Join-Path $root 'Game-KR-v2.0-Final'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v2.0-Final'), (Join-Path $root 'Game-KR-v2.0'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v2.0'), (Join-Path $root 'Game-KR-v1.2'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v1.2'), (Join-Path $root 'Game-KR-v1.1'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v1.1'), (Join-Path $root 'Game-KR-v1.0.2'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v1.0.2'), (Join-Path $root 'Game-KR-v1.0.1'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v1.0.1'), (Join-Path $root 'Game-KR-v1.0'), (Join-Path (Split-Path $root -Parent) 'Game-KR-v1.0'), (Join-Path $root 'Game-KR-Stable'), (Join-Path (Split-Path $root -Parent) 'Game-KR-Stable'), (Join-Path $root 'Game-KR-v01'), $root)) {
               if (Test-Path -LiteralPath (Join-Path $candidate 'ENGLISH.PAK') -PathType Leaf) {
                   try { Verify-PAKs $candidate; $orig = $candidate; break }
                   catch { Write-Host "Skipping unsupported or incomplete data: $candidate" }
@@ -68,7 +68,7 @@ jobs:
               }
               if (Test-Path -LiteralPath $target) { throw 'Destination appeared during installation. No overwrite.' }
               Move-Item -LiteralPath $stage -Destination $target
-              Write-Host 'Dune Legacy KR v2.0 Final installed. Run RUN-KR.cmd.'
+              Write-Host 'Dune Legacy KR v2.1 Final installed. Run RUN-KR.cmd.'
           } finally {
               foreach ($path in @($stage)) {
                   if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
@@ -80,16 +80,16 @@ jobs:
           param([ValidateSet('1','2','3','4')][string]$Choice)
           $ErrorActionPreference = 'Stop'
           $root = $PSScriptRoot
-          $target = Join-Path $root 'Game-KR-v2.0-Final'
+          $target = Join-Path $root 'Game-KR-v2.1-Final'
           $exe = Join-Path $target 'dunelegacy.exe'
-          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Game-KR-v2.0-Final not found. Run INSTALL-KR.cmd first.' }
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Game-KR-v2.1-Final not found. Run INSTALL-KR.cmd first.' }
           if (Get-Process dunelegacy -ErrorAction SilentlyContinue) { throw 'Close all Dune Legacy instances first.' }
           if (!$choice) { $choice = (Read-Host '1 Korean (default), 2 English baseline, 3 Korean fullscreen, 4 Korean window').Trim() }
           if (!$choice) { $choice = '1' }
           if ($choice -notin @('1','2','3','4')) { throw 'Select 1, 2, 3 or 4.' }
           $lang = 'ko'; $font = 'DesertKR.otf'
           if ($choice -eq '2') { $lang = 'en'; $font = 'default' }
-          $profile = Join-Path $root ("KR-v20-settings-" + $lang + ".ini")
+          $profile = Join-Path $root ("KR-v21-settings-" + $lang + ".ini")
           $dir = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'dunelegacy'
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
           $ini = Join-Path $dir 'Dune Legacy.ini'
@@ -104,7 +104,7 @@ jobs:
               Repair-KRConfig $ini
           $readProfile = $profile
           if (!(Test-Path -LiteralPath $readProfile -PathType Leaf)) {
-              foreach ($old in @((Join-Path $root "KR-v12-settings-$lang.ini"), (Join-Path $root "KR-v11-settings-$lang.ini"), (Join-Path $root "KR-v102-settings-$lang.ini"), (Join-Path $root "KR-v101-settings-$lang.ini"))) {
+              foreach ($old in @((Join-Path $root "KR-v20-settings-$lang.ini"), (Join-Path $root "KR-v12-settings-$lang.ini"), (Join-Path $root "KR-v11-settings-$lang.ini"), (Join-Path $root "KR-v102-settings-$lang.ini"), (Join-Path $root "KR-v101-settings-$lang.ini"))) {
                   if (Test-Path -LiteralPath $old -PathType Leaf) { $readProfile = $old; break }
               }
           }
@@ -161,7 +161,7 @@ jobs:
                   Copy-Item -LiteralPath $ini -Destination $tempProfile -Force
                   Move-Item -LiteralPath $tempProfile -Destination $profile -Force
               }
-              if (Test-Path -LiteralPath $log) { Copy-Item -LiteralPath $log -Destination (Join-Path $root "KR-v20-$lang.log") -Force }
+              if (Test-Path -LiteralPath $log) { Copy-Item -LiteralPath $log -Destination (Join-Path $root "KR-v21-$lang.log") -Force }
           } finally {
               Complete-KRConfigTransaction $ini
           }
@@ -197,7 +197,7 @@ jobs:
           $hashes['patch/pak-sha256.json']=(Get-FileHash -LiteralPath (Join-Path $root 'patch/pak-sha256.json')).Hash.ToLowerInvariant()
           $hashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'package-sha256.json') -Encoding UTF8
           & (Join-Path $root 'Install-KR.ps1')
-          $target=Join-Path $root 'Game-KR-v2.0-Final'
+          $target=Join-Path $root 'Game-KR-v2.1-Final'
           foreach ($p in @('ENGLISH.PAK','DUNE.PAK','LEGACY.PAK','GFXHD.PAK','OPENSD2.PAK','dunelegacy.exe','locale/Korean.ko.po','maps/test.ini','DesertKR.otf')) {
             if (!(Test-Path -LiteralPath (Join-Path $target $p) -PathType Leaf)) { throw "Missing: $p" }
           }
