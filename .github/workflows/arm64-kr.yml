@@ -1,0 +1,32 @@
+name: Dune Legacy KR ARM64 ArkOS
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/arm64-kr.yml'
+      - 'arm64/build.sh'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kr
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: henricj/dunelegacy
+          ref: v0.96.4-0.1.4
+          submodules: recursive
+          path: source
+          persist-credentials: false
+      - name: Build glibc 2.28 ARM64 executable
+        run: docker run --rm -v "$PWD:/work" debian:buster bash /work/kr/arm64/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dunelegacy-kr-v24-arm64
+          path: arm-output
+          if-no-files-found: error
