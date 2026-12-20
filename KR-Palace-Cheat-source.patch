@@ -1,0 +1,179 @@
+diff --git a/include/KRCheat.h b/include/KRCheat.h
+index 0aa601a..e24b3a6 100644
+--- a/include/KRCheat.h
++++ b/include/KRCheat.h
+@@ -8,12 +8,21 @@
+ namespace kr_cheat {
+ enum class Action : uint32_t {
+     None = 0, Enable, Disable, Toggle, Help, Money, Rich, Win, Lose, Reveal,
+-    Power, FastBuild, God, Tech, Heal, DebugOn, DebugOff
++    Power, FastBuild, God, Tech, Heal, DebugOn, DebugOff, Super, SuperFast, SuperFree, Accuracy
+ };
+ inline constexpr uint32_t Power = 1u << 0;
+ inline constexpr uint32_t FastBuild = 1u << 1;
+ inline constexpr uint32_t God = 1u << 2;
+ inline constexpr uint32_t Tech = 1u << 3;
++inline constexpr uint32_t SuperFast = 1u << 4;
++inline constexpr uint32_t SuperFree = 1u << 5;
++inline constexpr uint32_t Accuracy = 1u << 6;
++
++inline int palaceCooldownStep(int timer, bool fast, bool free) noexcept {
++    if (timer <= 0 || free) return 0;
++    const int step = fast ? 10 : 1;
++    return timer > step ? timer - step : 0;
++}
+ 
+ inline Action parse(std::string_view text) {
+     constexpr std::string_view ws = " \t\r\n";
+@@ -33,19 +42,23 @@ inline Action parse(std::string_view text) {
+     if (command == "RICH") return Action::Rich;
+     if (command == "WIN") return Action::Win;
+     if (command == "LOSE") return Action::Lose;
+-    if (command == "REVEAL") return Action::Reveal;
++    if ((command == "REVEAL" || command == "MAP")) return Action::Reveal;
+     if (command == "POWER") return Action::Power;
+-    if (command == "FASTBUILD") return Action::FastBuild;
++    if ((command == "FASTBUILD" || command == "FAST")) return Action::FastBuild;
+     if (command == "GOD") return Action::God;
+     if (command == "TECH") return Action::Tech;
+     if (command == "HEAL") return Action::Heal;
++    if (command == "SUPER") return Action::Super;
++    if (command == "SUPER10" || command == "SUPERFAST") return Action::SuperFast;
++    if (command == "SUPER0" || command == "SUPERFREE") return Action::SuperFree;
++    if (command == "HIT" || command == "ACCURACY") return Action::Accuracy;
+     return Action::None;
+ }
+ 
+ // Serialized command numbers are fixed. Only these actions may enter the command stream.
+ inline bool serializable(Action action) {
+     return action == Action::Enable || action == Action::Disable
+-           || (action >= Action::Money && action <= Action::DebugOff);
++           || (action >= Action::Money && action <= Action::Accuracy);
+ }
+ 
+ inline uint32_t updateFlags(uint32_t flags, Action action) {
+@@ -55,6 +68,11 @@ inline uint32_t updateFlags(uint32_t flags, Action action) {
+         case Action::FastBuild: return flags ^ FastBuild;
+         case Action::God: return flags ^ God;
+         case Action::Tech: return flags ^ Tech;
++        case Action::SuperFast:
++            return (flags & SuperFast) ? (flags & ~SuperFast) : ((flags & ~SuperFree) | SuperFast);
++        case Action::SuperFree:
++            return (flags & SuperFree) ? (flags & ~SuperFree) : ((flags & ~SuperFast) | SuperFree);
++        case Action::Accuracy: return flags ^ Accuracy;
+         default: return flags;
+     }
+ }
+diff --git a/include/structures/Palace.h b/include/structures/Palace.h
+index e1ed2bb..de367f3 100644
+--- a/include/structures/Palace.h
++++ b/include/structures/Palace.h
+@@ -59,6 +59,7 @@ public:
+ 
+     bool isSpecialWeaponReady() const { return (specialWeaponTimer == 0); }
+     int getSpecialWeaponTimer() const { return specialWeaponTimer; }
++    void rechargeKrSpecialWeapon() noexcept { specialWeaponTimer = 0; }
+ 
+     int getMaxSpecialWeaponTimer() const {
+         if (originalHouseID == HOUSETYPE::HOUSE_HARKONNEN || originalHouseID == HOUSETYPE::HOUSE_SARDAUKAR) {
+diff --git a/src/Game.cpp b/src/Game.cpp
+index be2d62a..2ef6025 100644
+--- a/src/Game.cpp
++++ b/src/Game.cpp
+@@ -2017,6 +2017,20 @@ void Game::executeKrCheat(uint8_t playerID, kr_cheat::Action action) {
+             map->for_all([&](Tile& tile) { tile.setExplored(pLocalHouse->getHouseID(), gameCycleCount); });
+             chat.addInfoMessage(_("KR map explored"));
+             break;
++        case Action::Super: {
++            int count = 0;
++            for (auto* st : structureList) {
++                if (st->getOwner() == pLocalHouse && st->getItemID() == Structure_Palace && st->getHealth() > 0) {
++                    static_cast<Palace*>(st)->rechargeKrSpecialWeapon();
++                    ++count;
++                }
++            }
++            pInterface->updateObjectInterface();
++            chat.addInfoMessage(count ? _("KR palace charged") : _("KR no palace"));
++        } break;
++        case Action::SuperFast:
++        case Action::SuperFree:
++        case Action::Accuracy:
+         case Action::Power:
+         case Action::FastBuild:
+         case Action::God:
+@@ -2029,6 +2043,16 @@ void Game::executeKrCheat(uint8_t playerID, kr_cheat::Action action) {
+                     flag = kr_cheat::Power; name = _("KR power");
+                     pInterface->getRadarView().switchRadarMode(pLocalHouse->hasRadarOn());
+                     break;
++                case Action::SuperFast: flag = kr_cheat::SuperFast; name = _("KR palace fast"); break;
++                case Action::SuperFree:
++                    flag = kr_cheat::SuperFree; name = _("KR palace free");
++                    if (krCheatFlags & flag) {
++                        for (auto* st : structureList)
++                            if (st->getOwner() == pLocalHouse && st->getItemID() == Structure_Palace && st->getHealth() > 0)
++                                static_cast<Palace*>(st)->rechargeKrSpecialWeapon();
++                    }
++                    break;
++                case Action::Accuracy: flag = kr_cheat::Accuracy; name = _("KR palace accurate"); break;
+                 case Action::FastBuild: flag = kr_cheat::FastBuild; name = _("KR fast build"); break;
+                 case Action::God: flag = kr_cheat::God; name = _("KR damage immunity"); break;
+                 case Action::Tech:
+@@ -2086,6 +2110,9 @@ void Game::handleChatInput(const GameContext& context, SDL_KeyboardEvent& keyboa
+                 chat.addInfoMessage(_("KR help mode"));
+                 chat.addInfoMessage(_("KR help one"));
+                 chat.addInfoMessage(_("KR help two"));
++                chat.addInfoMessage(_("KR help three"));
++                chat.addInfoMessage(_("KR help four"));
++                chat.addInfoMessage(_("KR help five"));
+                 return;
+             }
+             if (action == Action::Toggle) action = bCheatsEnabled ? Action::Disable : Action::Enable;
+diff --git a/src/structures/Palace.cpp b/src/structures/Palace.cpp
+index 7afb947..e785230 100644
+--- a/src/structures/Palace.cpp
++++ b/src/structures/Palace.cpp
+@@ -122,14 +122,14 @@ void Palace::doSpecialWeapon(const GameContext& context) {
+         case HOUSETYPE::HOUSE_ATREIDES:
+         case HOUSETYPE::HOUSE_FREMEN: {
+             if (callFremen(context)) {
+-                specialWeaponTimer = getMaxSpecialWeaponTimer();
++                specialWeaponTimer = context.game.krModifier(getOwner(), kr_cheat::SuperFree) ? 0 : getMaxSpecialWeaponTimer();
+             }
+         } break;
+ 
+         case HOUSETYPE::HOUSE_ORDOS:
+         case HOUSETYPE::HOUSE_MERCENARY: {
+             if (spawnSaboteur(context)) {
+-                specialWeaponTimer = getMaxSpecialWeaponTimer();
++                specialWeaponTimer = context.game.krModifier(getOwner(), kr_cheat::SuperFree) ? 0 : getMaxSpecialWeaponTimer();
+             }
+         } break;
+ 
+@@ -155,7 +155,9 @@ void Palace::doLaunchDeathhand(const GameContext& context, int x, int y) {
+     const auto deathOffY = lround(FixPoint::cos(randAngle) * radius);
+ 
+     const auto centerPoint = getCenterPoint();
+-    const Coord dest(x * TILESIZE + TILESIZE / 2 + deathOffX, y * TILESIZE + TILESIZE / 2 + deathOffY);
++    const bool accurate = context.game.krModifier(getOwner(), kr_cheat::Accuracy);
++    const Coord dest(x * TILESIZE + TILESIZE / 2 + (accurate ? 0 : deathOffX),
++                     y * TILESIZE + TILESIZE / 2 + (accurate ? 0 : deathOffY));
+ 
+     context.map.add_bullet(objectID, &centerPoint, &dest, Bullet_LargeRocket, PALACE_DEATHHAND_WEAPONDAMAGE, false,
+                            nullptr);
+@@ -166,12 +168,14 @@ void Palace::doLaunchDeathhand(const GameContext& context, int x, int y) {
+         soundPlayer->playVoice(Voice_enum::MissileApproaching, pLocalHouse->getHouseID());
+     }
+ 
+-    specialWeaponTimer = getMaxSpecialWeaponTimer();
++    specialWeaponTimer = context.game.krModifier(getOwner(), kr_cheat::SuperFree) ? 0 : getMaxSpecialWeaponTimer();
+ }
+ 
+ void Palace::updateStructureSpecificStuff(const GameContext& context) {
+     if (specialWeaponTimer > 0) {
+-        --specialWeaponTimer;
++        specialWeaponTimer = kr_cheat::palaceCooldownStep(
++            specialWeaponTimer, context.game.krModifier(getOwner(), kr_cheat::SuperFast),
++            context.game.krModifier(getOwner(), kr_cheat::SuperFree));
+         if (specialWeaponTimer <= 0) {
+             specialWeaponTimer = 0;
+ 
