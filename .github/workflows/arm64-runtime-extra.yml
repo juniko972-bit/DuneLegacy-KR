@@ -1,0 +1,29 @@
+name: ARM64 runtime additions
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/arm64-runtime-extra.yml'
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Collect portable Xext and license notices
+        run: |
+          mkdir -p extra
+          docker run --rm -v "$PWD/extra:/extra" debian:buster bash -ceu '
+            printf "%s\n" "deb http://archive.debian.org/debian buster main" "deb http://archive.debian.org/debian-security buster/updates main" >/etc/apt/sources.list
+            rm -f /etc/apt/sources.list.d/*
+            apt-get -o Acquire::Check-Valid-Until=false update
+            apt-get install -y --no-install-recommends libxext6 libx11-6 libxcb1 libxau6 libxdmcp6 libbsd0 libbz2-1.0 libfreetype6 libgcc1 libgomp1 libogg0 libpng16-16 libsoxr0 libstdc++6 libvorbis0a libvorbisfile3 zlib1g
+            cp -L /usr/lib/aarch64-linux-gnu/libXext.so.6 /extra/
+            mkdir -p /extra/licenses
+            for pkg in libxext6 libx11-6 libxcb1 libxau6 libxdmcp6 libbsd0 libbz2-1.0 libfreetype6 libgcc1 libgomp1 libogg0 libpng16-16 libsoxr0 libstdc++6 libvorbis0a libvorbisfile3 zlib1g; do
+              cp -L "/usr/share/doc/$pkg/copyright" "/extra/licenses/$pkg.txt"
+            done'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm64-runtime-extra
+          path: extra
