@@ -13,6 +13,7 @@ on:
       - 'KR-Cheat-source.patch'
       - 'KR-Final-Polish-source.patch'
       - 'KR-Palace-Cheat-source.patch'
+      - 'KR-Render-Stability-source.patch'
       - '.github/workflows/windows-kr.yml'
 permissions:
   contents: read
@@ -87,6 +88,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Palace cheat patch check failed' }
           git apply $palacePatch
           if ($LASTEXITCODE -ne 0) { throw 'Palace cheat patch application failed' }
+          $renderPatch = Join-Path $env:GITHUB_WORKSPACE 'kr/KR-Render-Stability-source.patch'
+          git apply --check $renderPatch
+          if ($LASTEXITCODE -ne 0) { throw 'Render stability patch check failed' }
+          git apply $renderPatch
+          if ($LASTEXITCODE -ne 0) { throw 'Render stability patch application failed' }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Patch whitespace check failed' }
           git rev-parse HEAD
@@ -220,9 +226,10 @@ jobs:
           $cheatPatchHash = (Get-FileHash kr/KR-Cheat-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
           $polishPatchHash = (Get-FileHash kr/KR-Final-Polish-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
           $palacePatchHash = (Get-FileHash kr/KR-Palace-Cheat-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
-          @{version='2.1'; palacePatchSha256=$palacePatchHash; polishPatchSha256=$polishPatchHash; cheatPatchSha256=$cheatPatchHash; syncPatchSha256=$syncPatchHash; logoPatchSha256=$logoPatchHash; audioPatchSha256=$audioPatchHash; upstream='v0.96.4-0.1.4'; upstreamCommit=$commit; sha256=$hash; patchSha256=$patchHash; uiPatchSha256=$uiPatchHash; displayPatchSha256=$displayPatchHash; timingPatchSha256=$timingPatchHash} | ConvertTo-Json | Set-Content -Encoding utf8 artifact/build-info.json
+          $renderPatchHash = (Get-FileHash kr/KR-Render-Stability-source.patch -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{version='2.2'; renderPatchSha256=$renderPatchHash; palacePatchSha256=$palacePatchHash; polishPatchSha256=$polishPatchHash; cheatPatchSha256=$cheatPatchHash; syncPatchSha256=$syncPatchHash; logoPatchSha256=$logoPatchHash; audioPatchSha256=$audioPatchHash; upstream='v0.96.4-0.1.4'; upstreamCommit=$commit; sha256=$hash; patchSha256=$patchHash; uiPatchSha256=$uiPatchHash; displayPatchSha256=$displayPatchHash; timingPatchSha256=$timingPatchHash} | ConvertTo-Json | Set-Content -Encoding utf8 artifact/build-info.json
       - uses: actions/upload-artifact@v4
         with:
-          name: DuneLegacy-KR-v21-x64
+          name: DuneLegacy-KR-v22-x64
           path: artifact/
           if-no-files-found: error
