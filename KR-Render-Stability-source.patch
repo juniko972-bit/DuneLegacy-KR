@@ -1,0 +1,205 @@
+diff --git a/include/FileClasses/GFXManager.h b/include/FileClasses/GFXManager.h
+index e350831..e149447 100644
+--- a/include/FileClasses/GFXManager.h
++++ b/include/FileClasses/GFXManager.h
+@@ -76,6 +76,7 @@ public:
+     [[nodiscard]] SDL_Surface* getBackgroundSurface() const { return surfaceLoader.getBackgroundSurface(); }
+ 
+     [[nodiscard]] SDL_Texture* getTempStreamingTexture(SDL_Renderer* renderer, int width, int height);
++    [[nodiscard]] SDL_Texture* getTempRenderTargetTexture(SDL_Renderer* renderer, int width, int height);
+ 
+     Random& random() noexcept { return random_; }
+ 
+@@ -99,6 +100,7 @@ private:
+         mapChoicePiecesTex;
+ 
+     std::vector<sdl2::texture_ptr> streamingTextureCache_;
++    std::vector<sdl2::texture_ptr> renderTargetTextureCache_;
+ };
+ 
+ #endif // GFXMANAGER_H
+diff --git a/src/FileClasses/GFXManager.cpp b/src/FileClasses/GFXManager.cpp
+index 1c5ed28..ca4b972 100644
+--- a/src/FileClasses/GFXManager.cpp
++++ b/src/FileClasses/GFXManager.cpp
+@@ -178,6 +178,19 @@ SDL_Texture* GFXManager::getTempStreamingTexture(SDL_Renderer* renderer, int wid
+     }
+ }
+ 
++SDL_Texture* GFXManager::getTempRenderTargetTexture(SDL_Renderer* renderer, int width, int height) {
++    for (const auto& texture : renderTargetTextureCache_) {
++        int w = 0, h = 0;
++        if (SDL_QueryTexture(texture.get(), nullptr, nullptr, &w, &h) == 0 && w == width && h == height)
++            return texture.get();
++    }
++    auto* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height);
++    if (!texture)
++        return nullptr;
++    renderTargetTextureCache_.emplace_back(texture);
++    return texture;
++}
++
+ sdl2::texture_ptr GFXManager::extractSmallDetailPicTex(const std::string& filename) const {
+     const auto pSurface = surfaceLoader.extractSmallDetailPic(filename);
+ 
+diff --git a/src/Game.cpp b/src/Game.cpp
+index 2ef6025..9e8e0d4 100644
+--- a/src/Game.cpp
++++ b/src/Game.cpp
+@@ -373,7 +373,7 @@ void Game::drawScreen() {
+ 
+                     if (fogTile != 0) {
+                         const SDL_Rect source = {fogTile * zoomedTileSize, 0, zoomedTileSize, zoomedTileSize};
+-                        Dune_RenderCopy(renderer, hiddenTexZoomed, &source, &drawLocation);
++                        Dune_RenderCopy(renderer, hiddenFogTexZoomed, &source, &drawLocation);
+                     }
+                 }
+             } else {
+@@ -1282,12 +1282,35 @@ void Game::runMainLoop(const GameContext& context) {
+ 
+         const auto renderStart = dune::dune_clock::now();
+ 
+-        // clear whole screen
++        // Render the game at fixed logical dimensions, independent of physical window resize.
++        // This also makes screenTexture a valid source for the sandworm shimmer.
++        const bool frameTarget = screenTexture && SDL_SetRenderTarget(renderer, screenTexture) == 0;
++        if (frameTarget) {
++            SDL_RenderSetScale(renderer, 1.0f, 1.0f);
++            SDL_RenderSetViewport(renderer, nullptr);
++        } else {
++            SDL_SetRenderTarget(renderer, nullptr);
++            SDL_RenderSetLogicalSize(renderer, settings.video.width, settings.video.height);
++        }
++        SDL_RenderSetClipRect(renderer, nullptr);
+         SDL_SetRenderDrawColor(renderer, 100, 50, 0, 255);
+         SDL_RenderClear(renderer);
+ 
+         drawScreen();
+ 
++        if (frameTarget) {
++            if (SDL_SetRenderTarget(renderer, nullptr) != 0)
++                THROW(sdl_error, "Unable to restore window render target: %s", SDL_GetError());
++            // SDL may have restored the viewport for the old window dimensions.
++            // Recalculate the letterbox and mouse mapping before presenting.
++            SDL_RenderSetLogicalSize(renderer, settings.video.width, settings.video.height);
++            SDL_RenderSetClipRect(renderer, nullptr);
++            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
++            SDL_RenderClear(renderer);
++            SDL_SetTextureBlendMode(screenTexture, SDL_BLENDMODE_NONE);
++            SDL_RenderCopy(renderer, screenTexture, nullptr, nullptr);
++        }
++
+         // Apparently this must be done after drawing, but before render present.
+         // https://discourse.libsdl.org/t/sdl-renderreadpixels-always-returns-black-rectangle/20371/6
+         if (pendingScreenshot)
+diff --git a/src/Menu/MenuBase.cpp b/src/Menu/MenuBase.cpp
+index dcc3ff6..3b8cb55 100644
+--- a/src/Menu/MenuBase.cpp
++++ b/src/Menu/MenuBase.cpp
+@@ -85,6 +85,9 @@ int MenuBase::showMenu() {
+             return retVal;
+         }
+ 
++        // A resize can invalidate the previous letterbox viewport.
++        SDL_RenderSetLogicalSize(renderer, settings.video.width, settings.video.height);
++        SDL_RenderSetClipRect(renderer, nullptr);
+         if (bClearScreen) {
+             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+             SDL_RenderClear(renderer);
+diff --git a/src/units/SandWorm.cpp b/src/units/SandWorm.cpp
+index 8ced39a..ff0a862 100644
+--- a/src/units/SandWorm.cpp
++++ b/src/units/SandWorm.cpp
+@@ -135,45 +135,54 @@ void Sandworm::deploy(const GameContext& context, const Coord& newLocation) {
+ void Sandworm::blitToScreen() {
+     static constexpr int shimmerOffset[] = {1, 3, 2, 5, 4, 3, 2, 1};
+ 
+-    if (shimmerOffsetIndex >= 0) {
+-        // render sandworm's shimmer
+-
+-        const auto* shimmerMaskTex = pGFXManager->getZoomedObjPic(ObjPic_SandwormShimmerMask, currentZoomlevel);
+-        auto* shimmerTex =
+-            pGFXManager->getTempStreamingTexture(renderer, shimmerMaskTex->source_.w, shimmerMaskTex->source_.h);
+-
+-        for (int i = 0; i < SANDWORM_SEGMENTS; i++) {
+-            if (lastLocs[i].isInvalid()) {
+-                continue;
++    // The source must be the current logical game frame, not an unrendered texture.
++    if (shimmerOffsetIndex >= 0 && screenTexture && SDL_GetRenderTarget(renderer) == screenTexture) {
++        const auto* mask = pGFXManager->getZoomedObjPic(ObjPic_SandwormShimmerMask, currentZoomlevel);
++        auto* temp = pGFXManager->getTempRenderTargetTexture(renderer, mask->source_.w, mask->source_.h);
++        if (temp) {
++            int width = 0, height = 0;
++            SDL_QueryTexture(screenTexture, nullptr, nullptr, &width, &height);
++            const SDL_Rect frameBounds{0, 0, width, height};
++            for (int i = 0; i < SANDWORM_SEGMENTS; i++) {
++                if (lastLocs[i].isInvalid()) continue;
++                const SDL_Rect dest = calcDrawingRect(mask, screenborder->world2screenX(lastLocs[i].x),
++                                                      screenborder->world2screenY(lastLocs[i].y), HAlign::Center, VAlign::Center);
++                SDL_Rect src = dest;
++                src.x += shimmerOffset[(shimmerOffsetIndex + i) % 8] * 2;
++                SDL_Rect visible;
++                if (!SDL_IntersectRect(&src, &frameBounds, &visible)) continue;
++                const SDL_Rect part{visible.x - src.x, visible.y - src.y, visible.w, visible.h};
++                const SDL_Rect out{dest.x + part.x, dest.y + part.y, part.w, part.h};
++
++                // Switching texture targets resets clipping/viewport; preserve the game state.
++                SDL_Rect viewport, clip;
++                float sx = 1.0f, sy = 1.0f;
++                const bool clipped = SDL_RenderIsClipEnabled(renderer) == SDL_TRUE;
++                SDL_RenderGetViewport(renderer, &viewport);
++                SDL_RenderGetClipRect(renderer, &clip);
++                SDL_RenderGetScale(renderer, &sx, &sy);
++                if (SDL_SetRenderTarget(renderer, temp) != 0) continue;
++                SDL_RenderSetScale(renderer, 1.0f, 1.0f);
++                SDL_RenderSetViewport(renderer, nullptr);
++                SDL_RenderSetClipRect(renderer, nullptr);
++
++                SDL_BlendMode maskBlend = SDL_BLENDMODE_BLEND;
++                SDL_GetTextureBlendMode(mask->texture_, &maskBlend);
++                SDL_SetTextureBlendMode(mask->texture_, SDL_BLENDMODE_NONE);
++                Dune_RenderCopy(renderer, mask, nullptr, nullptr);
++                SDL_SetTextureBlendMode(mask->texture_, maskBlend);
++
++                SDL_SetTextureBlendMode(screenTexture, SDL_BLENDMODE_ADD);
++                SDL_RenderCopy(renderer, screenTexture, &visible, &part);
++                SDL_SetTextureBlendMode(screenTexture, SDL_BLENDMODE_NONE);
++
++                if (SDL_SetRenderTarget(renderer, screenTexture) != 0) return;
++                SDL_RenderSetScale(renderer, sx, sy);
++                SDL_RenderSetViewport(renderer, &viewport);
++                SDL_RenderSetClipRect(renderer, clipped ? &clip : nullptr);
++                SDL_SetTextureBlendMode(temp, SDL_BLENDMODE_BLEND);
++                SDL_RenderCopy(renderer, temp, &part, &out);
+             }
+-
+-            SDL_Rect dest = calcDrawingRect(shimmerMaskTex, screenborder->world2screenX(lastLocs[i].x),
+-                                            screenborder->world2screenY(lastLocs[i].y), HAlign::Center, VAlign::Center);
+-
+-            // switch to texture 'shimmerTex' for rendering
+-            SDL_Texture* oldRenderTarget = SDL_GetRenderTarget(renderer);
+-            SDL_SetRenderTarget(renderer, shimmerTex);
+-
+-            // copy complete mask
+-            // contains solid black (0,0,0,255) for pixels to take from screen
+-            // and transparent (0,0,0,0) for pixels that should not be copied over
+-            SDL_SetTextureBlendMode(shimmerMaskTex->texture_, SDL_BLENDMODE_NONE);
+-            Dune_RenderCopy(renderer, shimmerMaskTex, nullptr, nullptr);
+-            SDL_SetTextureBlendMode(shimmerMaskTex->texture_, SDL_BLENDMODE_BLEND);
+-
+-            // now copy r,g,b colors from screen but don't change alpha values in mask
+-            SDL_SetTextureBlendMode(screenTexture, SDL_BLENDMODE_ADD);
+-            SDL_Rect source = dest;
+-            source.x += shimmerOffset[(shimmerOffsetIndex + i) % 8] * 2;
+-            Dune_RenderCopy(renderer, screenTexture, &source, nullptr);
+-            SDL_SetTextureBlendMode(screenTexture, SDL_BLENDMODE_NONE);
+-
+-            // switch back to old rendering target (from texture 'shimmerTex')
+-            SDL_SetRenderTarget(renderer, oldRenderTarget);
+-
+-            // now blend shimmerTex to screen (= make use of alpha values in mask)
+-            SDL_SetTextureBlendMode(shimmerTex, SDL_BLENDMODE_BLEND);
+-            Dune_RenderCopy(renderer, shimmerTex, nullptr, &dest);
+         }
+     }
+ 
