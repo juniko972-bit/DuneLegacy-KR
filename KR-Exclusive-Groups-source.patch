@@ -1,0 +1,72 @@
+diff --git a/include/misc/KRExclusiveGroups.h b/include/misc/KRExclusiveGroups.h
+new file mode 100644
+index 0000000..09489fb
+--- /dev/null
++++ b/include/misc/KRExclusiveGroups.h
+@@ -0,0 +1,25 @@
++#pragma once
++#include <array>
++#include <cstddef>
++#include <utility>
++
++namespace kr_exclusive_groups {
++// Replace the destination group and move only the selected objects out of
++// other groups. Return every group changed, for the existing network protocol.
++template<class Set, std::size_t N>
++std::array<bool, N> assign(Set (&groups)[N], std::size_t target, Set members) {
++    std::array<bool, N> changed{};
++    if (target >= N)
++        return changed;
++    for (std::size_t i = 0; i < N; ++i) {
++        if (i == target)
++            continue;
++        for (const auto& id : members)
++            if (groups[i].erase(id) != 0)
++                changed[i] = true;
++    }
++    changed[target] = groups[target] != members;
++    groups[target] = std::move(members);
++    return changed;
++}
++}
+diff --git a/src/players/HumanPlayer.cpp b/src/players/HumanPlayer.cpp
+index 340c849..0190468 100644
+--- a/src/players/HumanPlayer.cpp
++++ b/src/players/HumanPlayer.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <players/HumanPlayer.h>
++#include <misc/KRExclusiveGroups.h>
+ 
+ #include <FileClasses/GFXManager.h>
+ #include <FileClasses/TextManager.h>
+@@ -152,16 +153,23 @@ void HumanPlayer::onSelectionChanged(const Dune::selected_set_type& selectedObje
+ }
+ 
+ void HumanPlayer::setGroupList(int groupListIndex, const Dune::selected_set_type& newGroupList) {
+-    selectedLists[groupListIndex].clear();
++    if (groupListIndex < 0 || groupListIndex >= NUMSELECTEDLISTS)
++        return;
+ 
++    Dune::selected_set_type members;
+     for (auto objectID : newGroupList) {
+-        if (currentGame->getObjectManager().getObject(objectID) != nullptr) {
+-            selectedLists[groupListIndex].insert(objectID);
+-        }
++        if (currentGame->getObjectManager().getObject(objectID) != nullptr)
++            members.insert(objectID);
+     }
++    const auto changed = kr_exclusive_groups::assign(selectedLists, static_cast<std::size_t>(groupListIndex),
++                                                     std::move(members));
+ 
+     if ((pNetworkManager != nullptr) && (pLocalPlayer == this)) {
+-        // the local player has changed his group assignment
++        // Send removed memberships before the destination, including for old peers.
++        for (int i = 0; i < NUMSELECTEDLISTS; ++i) {
++            if (i != groupListIndex && changed[i])
++                pNetworkManager->sendSelectedList(selectedLists[i], i);
++        }
+         pNetworkManager->sendSelectedList(selectedLists[groupListIndex], groupListIndex);
+     }
+ }
