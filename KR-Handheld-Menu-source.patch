@@ -16,7 +16,15 @@ diff --git a/include/Game.h b/include/Game.h
 diff --git a/src/Game.cpp b/src/Game.cpp
 --- a/src/Game.cpp
 +++ b/src/Game.cpp
-@@ -619,10 +619,141 @@
+@@ -99,6 +99,7 @@
+     The destructor frees up all the used memory.
+ */
+ Game::~Game() {
++    if (window && SDL_GetWindowData(window, "kr.cheat.menu") == this) SDL_SetWindowData(window, "kr.cheat.menu", nullptr);
+     if (pNetworkManager != nullptr) {
+         pNetworkManager->setOnReceiveChatMessage([](const auto&, const auto&) {});
+         pNetworkManager->setOnReceiveCommandList([](const auto&, const auto&) {});
+@@ -619,10 +620,143 @@
          pInGameMentat->draw();
      }
  
@@ -84,7 +92,7 @@ diff --git a/src/Game.cpp b/src/Game.cpp
 +        if (krPadCheatConfirm==i) name += "  - 다시 선택하여 확인";
 +        label(name, rr.y+1, 13);
 +    }
-+    label("A: 선택    B: 닫기    좌우 스틱: 이동", panel.y+panel.h-20, 12);
++    label("A: 선택    B: 닫기    십자키: 이동", panel.y+panel.h-20, 12);
 +}
 +
 +bool Game::handleKrPadCheatMenu(SDL_Event& event) {
@@ -95,6 +103,7 @@ diff --git a/src/Game.cpp b/src/Game.cpp
 +        if (!krOfflineSession() || bReplay || bPause || finished || bQuitGame || bMenu || chatMode
 +            || pInGameMenu || pInGameMentat || pWaitingForOtherPlayers) return true;
 +        krPadCheatMenu = true;
++        SDL_SetWindowData(window, "kr.cheat.menu", this);
 +        krPadCheatSelection = 0;
 +        krPadCheatConfirm = -1;
 +        selectionMode = false;
@@ -104,6 +113,7 @@ diff --git a/src/Game.cpp b/src/Game.cpp
 +    }
 +    const auto close = [&]() {
 +        krPadCheatMenu = false;
++        SDL_SetWindowData(window, "kr.cheat.menu", nullptr);
 +        krPadCheatConfirm = -1;
 +        resumeGame();
 +    };
@@ -127,8 +137,8 @@ diff --git a/src/Game.cpp b/src/Game.cpp
 +            krPadCheatSelection = next;
 +        } else if (event.type==SDL_MOUSEBUTTONDOWN) return true;
 +    }
-+    if (keydown && (key==SDLK_UP || key==SDLK_DOWN)) {
-+        krPadCheatSelection = (krPadCheatSelection + (key==SDLK_UP ? krRowCount-1 : 1)) % krRowCount;
++    if (keydown && (key==SDLK_UP || key==SDLK_DOWN || key==SDLK_LEFT || key==SDLK_RIGHT)) {
++        krPadCheatSelection = (krPadCheatSelection + ((key==SDLK_UP || key==SDLK_LEFT) ? krRowCount-1 : 1)) % krRowCount;
 +        krPadCheatConfirm = -1;
 +        return true;
 +    }
