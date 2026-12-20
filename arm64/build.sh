@@ -4,7 +4,7 @@ cd /work
 printf '%s\n' 'deb http://archive.debian.org/debian buster main' 'deb http://archive.debian.org/debian-security buster/updates main' > /etc/apt/sources.list
 rm -f /etc/apt/sources.list.d/*
 apt-get -o Acquire::Check-Valid-Until=false update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential git ca-certificates curl python3 ninja-build pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxss-dev libxxf86vm-dev libegl1-mesa-dev libgles2-mesa-dev libgbm-dev libdrm-dev libasound2-dev libudev-dev libfreetype6-dev libsoxr-dev libpng-dev libogg-dev libvorbis-dev
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential git ca-certificates curl python3 file ninja-build pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxss-dev libxxf86vm-dev libegl1-mesa-dev libgles2-mesa-dev libgbm-dev libdrm-dev libasound2-dev libudev-dev libfreetype6-dev libsoxr-dev libpng-dev libogg-dev libvorbis-dev
 curl -fL --retry 3 https://github.com/Kitware/CMake/releases/download/v3.27.9/cmake-3.27.9-linux-aarch64.tar.gz | tar xz -C /opt
 export PATH=/opt/cmake-3.27.9-linux-aarch64/bin:$PATH
 export PREFIX=/opt/kr-deps
@@ -40,8 +40,9 @@ CMAKE
 cd /work/source
 git config --global --add safe.directory /work/source
 for p in Mentat-UTF8 Localized-UI Display-Cutscene Timing-Region ADL-Timing Intro-Logo Intro-Sync KR-Cheat KR-Final-Polish KR-Palace-Cheat KR-Render-Stability KR-Group-Labels KR-Exclusive-Groups; do
-  git apply --check "/work/kr/$p-source.patch"
-  git apply "/work/kr/$p-source.patch"
+  sed 's/\r$//' "/work/kr/$p-source.patch" > "/tmp/$p.patch"
+  git apply --check "/tmp/$p.patch"
+  git apply "/tmp/$p.patch"
 done
 python3 - <<'PY'
 from pathlib import Path
@@ -65,7 +66,7 @@ cp /work/build-arm/src/dunelegacy /work/arm-output/
 cd /work/arm-output
 # Bundle SDL and its non-platform runtime dependencies. Never replace target glibc or GPU drivers.
 for lib in libSDL2-2.0.so.0 libSDL2_mixer-2.0.so.0 libSDL2_ttf-2.0.so.0; do cp -L "$PREFIX/lib/$lib" lib/; done
-for pat in 'libsoxr.so' 'libfreetype.so' 'libpng16.so' 'libbz2.so' 'libz.so' 'libstdc++.so' 'libgcc_s.so' 'libgomp.so' 'libvorbis.so' 'libvorbisfile.so' 'libogg.so'; do
+for pat in 'libsoxr.so' 'libfreetype.so' 'libpng16.so' 'libbz2.so' 'libz.so' 'libstdc++.so' 'libgcc_s.so' 'libgomp.so' 'libvorbis.so' 'libvorbisfile.so' 'libogg.so' 'libX11.so' 'libxcb.so' 'libXau.so' 'libXdmcp.so' 'libbsd.so'; do
   for f in /usr/lib/aarch64-linux-gnu/"$pat".* /lib/aarch64-linux-gnu/"$pat".*; do
     if [ -f "$f" ] && [[ $(basename "$f") =~ \.so\.[0-9]+$ ]]; then cp -L "$f" lib/; fi
   done
