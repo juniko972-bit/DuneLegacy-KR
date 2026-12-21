@@ -1,0 +1,61 @@
+from pathlib import Path
+import os,re
+R=Path(os.environ['WASM_ROOT'])
+p=Path('CMakeLists.txt')
+s=p.read_text().replace('include(cmake/vcpkg-configuration.cmake)', '').replace('set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)', 'set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)').replace('add_subdirectory(tests)', '# test targets omitted for browser build')
+p.write_text(s)
+p=Path('src/CMakeLists.txt')
+s=p.read_text()
+a=s.index('find_package(SDL2 CONFIG REQUIRED)')
+b=s.index('set(LIBS',a)
+s=s[:a]+f'''
+add_library(wasm_fmt INTERFACE)
+target_include_directories(wasm_fmt INTERFACE "{R}/dependencies/fmt/include")
+target_compile_definitions(wasm_fmt INTERFACE FMT_HEADER_ONLY)
+add_library(wasm_gsl INTERFACE)
+target_include_directories(wasm_gsl INTERFACE "{R}/dependencies/gsl/include")
+add_library(lodepng STATIC "{R}/dependencies/lodepng/lodepng.cpp")
+target_include_directories(lodepng PUBLIC "{R}/dependencies/lodepng")
+set(SOXR_INCLUDE_DIR "{R}/wasm-deps/include")
+set(SOXR_LIBRARY_DIR "{R}/wasm-deps/lib/libsoxr.a")
+'''+s[b:]
+for x in ['SDL2::SDL2','SDL2::SDL2_mixer','SDL2::SDL2_ttf']:
+ s=re.sub(r'(?m)^\s*'+re.escape(x)+r'\s*\n','\n',s)
+s=s.replace('fmt::fmt','wasm_fmt').replace('Microsoft.GSL::GSL','wasm_gsl').replace('if(UNIX)','if(UNIX AND NOT EMSCRIPTEN)').replace('dune SDL2::SDL2main','dune')
+s=s.replace('add_executable(dunelegacy ${EXE_SOURCES} ${EXE_HEADERS})','add_executable(dunelegacy ${EXE_SOURCES} ${EXE_HEADERS})\nset_target_properties(dunelegacy PROPERTIES SUFFIX ".js")\ntarget_compile_definitions(dune PUBLIC DUNELEGACY_DATADIR=\\"/game\\")')
+p.write_text(s)
+p=Path('include/globals.h')
+p.write_text('#include <vector>\n'+p.read_text())
+p=Path('src/stdafx.h')
+p.write_text('#ifdef __cplusplus\n#include <algorithm>\n#include <array>\n#include <limits>\n#include <vector>\n#include <memory>\n#include <string>\n#include <cstring>\n#include <cstdint>\n#include <utility>\n#include <cmath>\n#include <functional>\n#include <unordered_map>\n#include <map>\n#include <set>\n#include <type_traits>\n#include <locale>\n#include <codecvt>\n#endif\n'+p.read_text())
+p=Path('src/main.cpp')
+s=p.read_text().replace('#    define HAS_ASYNC','#    if !defined(__EMSCRIPTEN__)\n#        define HAS_ASYNC\n#    endif')
+s=s.replace('SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE);','SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE);\n    if (!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE | SDL_RENDERER_TARGETTEXTURE);',1)
+# Avoid native window resizing and filesystem paths on browser
+s=s.replace('DuneHeapDebug heap_debug;','DuneHeapDebug heap_debug;\n    setenv("XDG_CONFIG_HOME", "/persistent", 1);')
+p.write_text(s)
+p=Path('src/misc/dune_wait_event.cpp')
+s=p.read_text().replace('#include <SDL2/SDL.h>','#include <SDL2/SDL.h>\n#include <emscripten.h>')
+s=s.replace('return SDL_WaitEventTimeout(event, timeout);','if (SDL_PollEvent(event)) return true;\n    emscripten_sleep(timeout > 8 ? 8 : timeout);\n    return SDL_PollEvent(event) != 0;')
+p.write_text(s)
+# Yield at render boundaries even with frame limiting disabled.
+count=0
+for p in Path('src').rglob('*.cpp'):
+ s=p.read_text(errors='strict')
+ if re.search(r'\bSDL_RenderPresent\([^)]+\);',s):
+  s='#include <emscripten.h>\n'+s
+  s,n=re.subn(r'(\bSDL_RenderPresent\([^)]+\);)',r'\1 emscripten_sleep(1);',s)
+  p.write_text(s);count+=n
+print('Browser render yield sites',count)
+assert count
+# X11-specific screen/window workarounds are not applicable in a browser.
+for p in Path('src').rglob('*.cpp'):
+ s=p.read_text()
+ if '#include <X11/' in s or 'include <X11/' in s:
+  print('X11 source:',p)
+  # Existing conditionals are typically Linux-only; exclude Emscripten.
+  s=re.sub(r'(?m)^(\s*#\s*(?:if|elif)\s+.*?)(?=\n)',lambda m:m[0]+' && !defined(__EMSCRIPTEN__)' if '__linux__' in m[0] and '__EMSCRIPTEN__' not in m[0] else m[0],s)
+  p.write_text(s)
+p=Path('src/Menu/MainMenu.cpp')
+s=p.read_text().replace('    MultiPlayerMenu multiPlayerMenu;\n    multiPlayerMenu.showMenu();','    // Browser test: raw UDP connections are deliberately disabled.')
+p.write_text(s)
