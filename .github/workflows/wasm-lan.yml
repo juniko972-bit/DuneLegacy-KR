@@ -1,0 +1,56 @@
+name: Dune Legacy KR iPhone private LAN v0.1
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lan-test/**'
+      - '.github/workflows/wasm-lan.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dunelegacy-kr-wasm-v01
+          path: package/web
+          run-id: 50738211144
+          github-token: ${{ github.token }}
+      - name: Build and verify static LAN server
+        run: |
+          mkdir -p package/server-source
+          cp lan-test/main.go package/server-source/
+          cp lan-test/README-KR.txt lan-test/Start-Dune-KR.cmd package/
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o package/Start-Dune-KR.exe lan-test/main.go
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o package/test-server lan-test/main.go
+          ./package/test-server > server-test.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8765/ -o /tmp/index.html && break
+            sleep 1
+          done
+          cmp /tmp/index.html package/web/index.html
+          curl -fsSI http://127.0.0.1:8765/dunelegacy.wasm | grep -i 'content-type: application/wasm'
+          curl -fsS http://127.0.0.1:8765/dunelegacy.wasm -o /tmp/dune.wasm
+          cmp /tmp/dune.wasm package/web/dunelegacy.wasm
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/README-KR.txt)" = 404
+          test "$(curl -s -X POST -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/)" = 405
+          rm package/test-server
+          file package/Start-Dune-KR.exe
+          cat server-test.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dune_Legacy_KR_iPhone_WASM_v0.1_Private_LAN
+          path: package
+          if-no-files-found: error
