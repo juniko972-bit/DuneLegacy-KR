@@ -128,3 +128,130 @@ s=s.replace(anchor,'''        case SDLK_F8:
 '''+anchor,1)
 p.write_text(s)
 print('Added browser map zoom out/in commands (F8/F9)')
+
+# v0.1.8: keep the browser cheat panel open and run commands in the regular
+# simulation cycle, preserving command history, replay and save semantics.
+p=Path('src/Game.cpp')
+s=p.read_text()
+def replace_once(old,new):
+    global s
+    assert s.count(old)==1, (old[:100],s.count(old))
+    s=s.replace(old,new,1)
+
+start=s.index('bool Game::handleKrPadCheatMenu(SDL_Event& event)')
+end=s.index('void Game::doInput(',start)
+menu=s[start:end]
+assert menu.count('pauseGame();')==1 and menu.count('resumeGame();')==1
+menu=menu.replace('        pauseGame();','        krWebPan = false; // Keep the simulation running so cheats execute immediately.')
+menu=menu.replace('        resumeGame();','')
+menu=menu.replace('if (keydown && (key==SDLK_F7 || key==SDLK_ESCAPE)) { close(); return true; }','if (keydown && key==SDLK_ESCAPE) { close(); return true; }')
+menu=menu.replace('event.type==SDL_MOUSEMOTION || event.type==SDL_MOUSEBUTTONDOWN','event.type==SDL_MOUSEMOTION || event.type==SDL_MOUSEBUTTONDOWN || event.type==SDL_MOUSEBUTTONUP')
+menu=menu.replace('''        if (event.type==SDL_MOUSEBUTTONDOWN && event.button.button==SDL_BUTTON_RIGHT) {
+            close(); return true;
+        }
+''','')
+menu=menu.replace('} else if (event.type==SDL_MOUSEBUTTONDOWN) return true;','} else if (event.type!=SDL_MOUSEMOTION) return true;')
+menu=menu.replace('event.type==SDL_MOUSEBUTTONDOWN && event.button.button==SDL_BUTTON_LEFT','event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT')
+menu=menu.replace('            close(); return true;\n        }\n        if ((action==KrAction::Win','            return true;\n        }\n        if ((action==KrAction::Win')
+menu=menu.replace('        close();\n        if (krOfflineSession()','        krPadCheatConfirm = -1;\n        if (krOfflineSession()')
+assert menu.count('close();')==3, menu # quit, escape, explicit close row
+s=s[:start]+menu+s[end:]
+replace_once('{"게임 계속", KrAction::None, 0}', '{"닫기", KrAction::None, 0}')
+replace_once('label("치트 메뉴", panel.y+5, 18);','label("치트 메뉴 (게임 진행 중)", panel.y+5, 18);')
+replace_once('label("A: 선택    B: 닫기    십자키: 이동", panel.y+panel.h-20, 12);','label("선택: 클릭 / Enter    닫기: ESC", panel.y+panel.h-20, 12);')
+
+# Share the existing three native zoom levels across buttons and wheel.
+replace_once('''            const int nextZoom = std::clamp(currentZoomlevel + delta, 0, 2);
+            if (nextZoom != currentZoomlevel) {
+                const auto oldCenterCoord = screenborder->getCurrentCenter();
+                currentZoomlevel = nextZoom;
+                screenborder->adjustScreenBorderToMapsize(map->getSizeX(), map->getSizeY());
+                screenborder->setNewScreenCenter(oldCenterCoord);
+            }''','''            changeKrWebZoom(delta);''')
+replace_once('void Game::doInput(const GameContext& context, SDL_Event& event) {','''void Game::changeKrWebZoom(int delta) {
+    const int nextZoom = std::clamp(currentZoomlevel + delta, 0, 2);
+    if (nextZoom == currentZoomlevel) return;
+    const auto oldCenterCoord = screenborder->getCurrentCenter();
+    currentZoomlevel = nextZoom;
+    screenborder->adjustScreenBorderToMapsize(map->getSizeX(), map->getSizeY());
+    screenborder->setNewScreenCenter(oldCenterCoord);
+    krWebPanRemainderX = krWebPanRemainderY = 0;
+}
+
+void Game::doInput(const GameContext& context, SDL_Event& event) {''')
+replace_once('''    if (handleKrPadCheatMenu(event)) return;
+    // check for a key press''','''    if (handleKrPadCheatMenu(event)) return;
+
+    // Middle-button grab panning uses logical SDL coordinates, not CSS pixels.
+    if (event.type == SDL_WINDOWEVENT && (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST
+            || event.window.event == SDL_WINDOWEVENT_LEAVE)) krWebPan = false;
+    if (pInGameMenu || pInGameMentat || pWaitingForOtherPlayers || chatMode || finished) krWebPan = false;
+    if (event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_MIDDLE) {
+        krWebPan = false;
+        return;
+    }
+    if (!pInGameMenu && !pInGameMentat && !pWaitingForOtherPlayers && !chatMode && !finished) {
+        if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_MIDDLE) {
+            const SDL_Point point{event.button.x, event.button.y};
+            const auto& board = screenborder->getGameBoard();
+            if (SDL_PointInRect(&point, &board)) {
+                krWebPan = true;
+                krWebPanX = point.x;
+                krWebPanY = point.y;
+                krWebPanRemainderX = krWebPanRemainderY = 0;
+                selectionMode = false;
+                scrollDownMode = scrollUpMode = scrollLeftMode = scrollRightMode = false;
+            }
+            return;
+        }
+        if (krWebPan && event.type == SDL_MOUSEMOTION) {
+            if (!(event.motion.state & SDL_BUTTON_MMASK)) {
+                krWebPan = false;
+            } else {
+                const int x = event.motion.x, y = event.motion.y;
+                const int scale = currentZoomlevel + 1;
+                krWebPanRemainderX += krWebPanX - x;
+                krWebPanRemainderY += krWebPanY - y;
+                const int dx = krWebPanRemainderX / scale, dy = krWebPanRemainderY / scale;
+                krWebPanRemainderX %= scale;
+                krWebPanRemainderY %= scale;
+                krWebPanX = x;
+                krWebPanY = y;
+                drawnMouseX = std::clamp(x, 0, settings.video.width - 1);
+                drawnMouseY = std::clamp(y, 0, settings.video.height - 1);
+                if (dx || dy) {
+                    auto center = screenborder->getCurrentCenter();
+                    center.x += dx;
+                    center.y += dy;
+                    screenborder->setNewScreenCenter(center);
+                }
+                return;
+            }
+        }
+        if (krWebPan && (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP)) return;
+    }
+    // check for a key press''')
+replace_once('''                if (event.wheel.y != 0) {
+                    pInterface->handleMouseWheel(drawnMouseX, drawnMouseY, (event.wheel.y > 0));
+                }''','''                if (event.wheel.y != 0) {
+                    const SDL_Point point{drawnMouseX, drawnMouseY};
+                    const auto& board = screenborder->getGameBoard();
+                    if (SDL_PointInRect(&point, &board) && !chatMode && !finished && !krWebPan) {
+                        changeKrWebZoom(event.wheel.y > 0 ? 1 : -1);
+                    } else if (!krWebPan) {
+                        pInterface->handleMouseWheel(drawnMouseX, drawnMouseY, (event.wheel.y > 0));
+                    }
+                }''')
+replace_once('''    if ((pInGameMenu == nullptr) && (pInGameMentat == nullptr) && (pWaitingForOtherPlayers == nullptr)
+        && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {''','''    if (!krWebPan && (pInGameMenu == nullptr) && (pInGameMentat == nullptr) && (pWaitingForOtherPlayers == nullptr)
+        && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {''')
+p.write_text(s)
+p=Path('include/Game.h')
+s=p.read_text()
+replace_once('    bool krPadCheatMenu = false;','''    bool krPadCheatMenu = false;
+    bool krWebPan = false;
+    int krWebPanX = 0, krWebPanY = 0;
+    int krWebPanRemainderX = 0, krWebPanRemainderY = 0;
+    void changeKrWebZoom(int delta);''')
+p.write_text(s)
+print('Browser persistent cheat panel, map wheel zoom, middle-button panning')

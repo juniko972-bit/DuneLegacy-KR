@@ -220,7 +220,11 @@ for(const type of ['touchend','touchcancel'])canvas.addEventListener(type,e=>{
   resetTouch();
   if(touchButton===2){right=false;$('right').setAttribute('aria-pressed','false')}
 },{capture:true,passive:false});
-// Ctrl+wheel zooms the map without taking away ordinary sidebar scrolling.
+// Ordinary wheel is handled by the engine: battlefield zoom, sidebar scroll.
+// Ctrl+wheel remains a zoom shortcut. Suppress browser middle-click autoscroll.
+canvas.addEventListener('mousedown',e=>{if(e.button===1)e.preventDefault()},{capture:true});
+canvas.addEventListener('auxclick',e=>{if(e.button===1)e.preventDefault()},{capture:true});
+canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button===1)try{canvas.setPointerCapture(e.pointerId)}catch{}},{capture:true});
 let wheelAt=0;
 canvas.addEventListener('wheel',e=>{
   if(!e.ctrlKey)return;
