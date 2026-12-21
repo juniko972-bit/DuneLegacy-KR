@@ -106,3 +106,25 @@ assert 'if (bFirstGamestart && bFirstInit) {' in s
 s=s.replace('if (bFirstGamestart && bFirstInit) {', 'if (false && bFirstGamestart && bFirstInit) {')
 p.write_text(s)
 print('Fixed browser framebuffer and logical window geometry')
+
+# Browser map zoom commands use the existing native zoom levels and preserve
+# the map center. No change to the SDL canvas size, menus or sidebar.
+p=Path('src/Game.cpp')
+s=p.read_text()
+anchor='        case SDLK_F10: {'
+assert s.count(anchor)==1 and 'case SDLK_F8:' not in s and 'case SDLK_F9:' not in s
+s=s.replace(anchor,'''        case SDLK_F8:
+        case SDLK_F9: {
+            const int delta = keyboardEvent.keysym.sym == SDLK_F9 ? 1 : -1;
+            const int nextZoom = std::clamp(currentZoomlevel + delta, 0, 2);
+            if (nextZoom != currentZoomlevel) {
+                const auto oldCenterCoord = screenborder->getCurrentCenter();
+                currentZoomlevel = nextZoom;
+                screenborder->adjustScreenBorderToMapsize(map->getSizeX(), map->getSizeY());
+                screenborder->setNewScreenCenter(oldCenterCoord);
+            }
+        } break;
+
+'''+anchor,1)
+p.write_text(s)
+print('Added browser map zoom out/in commands (F8/F9)')

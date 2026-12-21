@@ -152,39 +152,80 @@ function sendKey(key,code=key,kc=0){
   canvas.dispatchEvent(new KeyboardEvent('keydown',opts));
   setTimeout(()=>canvas.dispatchEvent(new KeyboardEvent('keyup',opts)),75);
 }
-const keys={Escape:27,Enter:13,F7:118};
+const keys={Escape:27,Enter:13,F7:118,F8:119,F9:120};
 for(const btn of document.querySelectorAll('[data-key]'))btn.onclick=()=>sendKey(btn.dataset.key,btn.dataset.key,keys[btn.dataset.key]);
 for(let n=1;n<=9;n++){const b=document.createElement('button');b.textContent=n;b.onclick=()=>sendKey(String(n),'Digit'+n,48+n);$('groups').append(b)}
 $('ctrl').onclick=()=>{ctrl=!ctrl;$('ctrl').setAttribute('aria-pressed',String(ctrl));canvas.dispatchEvent(new KeyboardEvent(ctrl?'keydown':'keyup',{key:'Control',code:'ControlLeft',keyCode:17,which:17,ctrlKey:ctrl,bubbles:true}))};
 $('right').onclick=()=>{right=!right;$('right').setAttribute('aria-pressed',String(right))};
-// Convert one-finger touches to an ordinary SDL mouse drag, including touch cancel.
-let activeTouch=null, touchButton=0, lastTouch=null;
+// Delay a single touch briefly to distinguish a tap/drag from a two-finger pinch.
+let activeTouch=null,touchButton=0,lastTouch=null,firstTouch=null,touchTimer=0,mousePressed=false;
+let pinch=false,pinchDistance=0,pinchChangedAt=0;
 function mouseTouch(type,t,button,buttons){
   const r=canvas.getBoundingClientRect();
   const x=Math.max(r.left,Math.min(r.right-1,t.clientX)),y=Math.max(r.top,Math.min(r.bottom-1,t.clientY));
-  const opt={clientX:x,clientY:y,button,buttons,bubbles:true,cancelable:true};
-  canvas.dispatchEvent(new MouseEvent(type,opt));
+  canvas.dispatchEvent(new MouseEvent(type,{clientX:x,clientY:y,button,buttons,bubbles:true,cancelable:true}));
+}
+function startPress(){
+  clearTimeout(touchTimer);
+  if(activeTouch===null||mousePressed||pinch||!firstTouch)return;
+  mouseTouch('mousemove',firstTouch,0,0);
+  mouseTouch('mousedown',firstTouch,touchButton,touchButton===2?2:1);
+  mousePressed=true;
+}
+function resetTouch(){
+  clearTimeout(touchTimer);
+  activeTouch=null;lastTouch=null;firstTouch=null;mousePressed=false;
 }
 function cancelTouch(){
-  if(activeTouch!==null&&lastTouch)mouseTouch('mouseup',lastTouch,touchButton,0);
-  activeTouch=null;lastTouch=null;
+  if(mousePressed&&lastTouch)mouseTouch('mouseup',lastTouch,touchButton,0);
+  resetTouch();pinch=false;pinchDistance=0;
 }
 function stopTouch(e){e.preventDefault();e.stopImmediatePropagation();}
+function distance(touches){return Math.hypot(touches[0].clientX-touches[1].clientX,touches[0].clientY-touches[1].clientY)}
+function zoomMap(delta){const key=delta>0?'F9':'F8';sendKey(key,key,keys[key])}
 canvas.addEventListener('touchstart',e=>{
   stopTouch(e);
+  if(pinch)return;
+  if(e.touches.length>=2&&!mousePressed){
+    resetTouch();pinch=true;pinchDistance=distance(e.touches);pinchChangedAt=0;return;
+  }
   if(activeTouch!==null)return;
-  const t=e.changedTouches[0];activeTouch=t.identifier;lastTouch=t;
+  const t=e.changedTouches[0];activeTouch=t.identifier;firstTouch=lastTouch=t;
   touchButton=right?2:0;canvas.focus();
-  mouseTouch('mousemove',t,0,0);mouseTouch('mousedown',t,touchButton,touchButton===2?2:1);
+  touchTimer=setTimeout(startPress,120);
 },{capture:true,passive:false});
 canvas.addEventListener('touchmove',e=>{
-  stopTouch(e);const t=Array.from(e.changedTouches).find(t=>t.identifier===activeTouch);
-  if(!t)return;lastTouch=t;mouseTouch('mousemove',t,0,touchButton===2?2:1);
+  stopTouch(e);
+  if(pinch){
+    if(e.touches.length<2)return;
+    const d=distance(e.touches);
+    if(d>0&&pinchDistance>0&&performance.now()-pinchChangedAt>=140){
+      const ratio=d/pinchDistance;
+      if(ratio>=1.22||ratio<=1/1.22){zoomMap(ratio>1?1:-1);pinchDistance=d;pinchChangedAt=performance.now()}
+    }
+    return;
+  }
+  const t=Array.from(e.changedTouches).find(t=>t.identifier===activeTouch);
+  if(!t)return;lastTouch=t;
+  if(!mousePressed&&Math.hypot(t.clientX-firstTouch.clientX,t.clientY-firstTouch.clientY)>5)startPress();
+  if(mousePressed)mouseTouch('mousemove',t,0,touchButton===2?2:1);
 },{capture:true,passive:false});
 for(const type of ['touchend','touchcancel'])canvas.addEventListener(type,e=>{
-  stopTouch(e);const t=Array.from(e.changedTouches).find(t=>t.identifier===activeTouch);
-  if(!t)return;lastTouch=t;mouseTouch('mouseup',t,touchButton,0);activeTouch=null;lastTouch=null;
+  stopTouch(e);
+  if(pinch){if(!e.touches.length){pinch=false;pinchDistance=0}return}
+  const t=Array.from(e.changedTouches).find(t=>t.identifier===activeTouch);
+  if(!t)return;lastTouch=t;
+  if(type==='touchend'&&!mousePressed)startPress();
+  if(mousePressed)mouseTouch('mouseup',t,touchButton,0);
+  resetTouch();
   if(touchButton===2){right=false;$('right').setAttribute('aria-pressed','false')}
+},{capture:true,passive:false});
+// Ctrl+wheel zooms the map without taking away ordinary sidebar scrolling.
+let wheelAt=0;
+canvas.addEventListener('wheel',e=>{
+  if(!e.ctrlKey)return;
+  e.preventDefault();e.stopImmediatePropagation();
+  if(e.deltaY&&performance.now()-wheelAt>=140){wheelAt=performance.now();zoomMap(e.deltaY<0?1:-1)}
 },{capture:true,passive:false});
 // Hold arrow buttons for map scrolling; release on cancellation/backgrounding.
 const heldArrows=new Map(), arrowCodes={ArrowUp:38,ArrowLeft:37,ArrowDown:40,ArrowRight:39};
