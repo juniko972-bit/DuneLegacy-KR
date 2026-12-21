@@ -59,3 +59,8 @@ for p in Path('src').rglob('*.cpp'):
 p=Path('src/Menu/MainMenu.cpp')
 s=p.read_text().replace('    MultiPlayerMenu multiPlayerMenu;\n    multiPlayerMenu.showMenu();','    // Browser test: raw UDP connections are deliberately disabled.')
 p.write_text(s)
+
+# ENet's CMake size test does not detect Emscripten socklen_t.
+p=Path('external/enet/enet/unix.c')
+s=p.read_text().replace('typedef int socklen_t;', '#if !defined(__EMSCRIPTEN__)\ntypedef int socklen_t;\n#endif')
+p.write_text(s)
