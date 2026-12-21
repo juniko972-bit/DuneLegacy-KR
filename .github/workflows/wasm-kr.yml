@@ -1,0 +1,52 @@
+name: Dune Legacy KR WebAssembly v0.1
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'wasm/**'
+      - '.github/workflows/wasm-kr.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kr
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: henricj/dunelegacy
+          ref: v0.96.4-0.1.4
+          submodules: recursive
+          path: source
+          persist-credentials: false
+      - name: Install Emscripten 3.1.64
+        run: |
+          git clone --depth 1 --branch 3.1.64 https://github.com/emscripten-core/emsdk.git emsdk
+          ./emsdk/emsdk install 3.1.64
+          ./emsdk/emsdk activate 3.1.64
+      - name: Compile browser engine
+        run: |
+          source emsdk/emsdk_env.sh
+          bash kr/wasm/build.sh 2>&1 | tee wasm-build.log
+      - name: Bundle local ZIP loader
+        run: |
+          npm install --prefix wasm-js --no-audit --no-fund fflate@0.8.2
+          cp wasm-js/node_modules/fflate/umd/index.js wasm-output/fflate.js
+          node --check wasm-output/launcher.js
+          node --check wasm-output/dunelegacy.js
+          sha256sum wasm-output/*.wasm
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wasm-build-log
+          path: wasm-build.log
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dunelegacy-kr-wasm-v01
+          path: wasm-output
+          if-no-files-found: error
