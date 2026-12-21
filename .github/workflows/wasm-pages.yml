@@ -29,6 +29,8 @@ jobs:
           run-id: ${{ github.event.workflow_run.id || 50738211144 }}
           github-token: ${{ github.token }}
       - name: Prepare public engine files only
+        env:
+          ENGINE_BUILD: ${{ github.event.workflow_run.id || 50738211144 }}
         run: |
           mkdir site
           for f in index.html launcher.js dunelegacy.js dunelegacy.wasm fflate.js COPYING.txt; do
@@ -38,12 +40,20 @@ jobs:
           cp license-tmp/node_modules/fflate/LICENSE site/fflate-LICENSE.txt
           python3 - <<'PY'
           from pathlib import Path
+          import os, shutil
           p=Path('site/index.html')
           s=p.read_text()
           s=s.replace('</main>', '<p><a style="color:#aeb8c4" href="https://github.com/juniko972-bit/DuneLegacy-KR">한국어 패치 및 빌드 소스</a> · <a style="color:#aeb8c4" href="https://github.com/henricj/dunelegacy/tree/v0.96.4-0.1.4">기반 엔진 소스</a> · <a style="color:#aeb8c4" href="COPYING.txt">GPL</a></p></main>')
           p.write_text(s)
           assert not any(x.suffix.lower() in ('.pak','.zip') for x in Path('site').rglob('*'))
-          print('Public files:', sorted(x.name for x in Path('site').iterdir()))
+          folder='build-'+os.environ['ENGINE_BUILD']
+          target=Path('site')/folder
+          target.mkdir()
+          for src in list(Path('site').iterdir()):
+              if src.is_file(): shutil.copy2(src,target/src.name)
+          p.write_text('<!doctype html><html lang="ko"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url='+folder+'/"><title>Dune Legacy KR</title><a href="'+folder+'/">최신 빌드 실행</a></html>')
+          print('Versioned public engine:',folder)
+          print('Public files:', sorted(x.name for x in target.iterdir()))
           PY
           touch site/.nojekyll
       - uses: actions/configure-pages@v5

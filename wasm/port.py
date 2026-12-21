@@ -64,3 +64,18 @@ p.write_text(s)
 p=Path('external/enet/enet/unix.c')
 s=p.read_text().replace('typedef int socklen_t;', '#if !defined(__EMSCRIPTEN__)\ntypedef int socklen_t;\n#endif')
 p.write_text(s)
+
+# On wasm32 va_list is a pointer type. Overloading a variadic entry with
+# readdata(int, va_list) makes the single SDL_RWops* overload bind to va_list.
+# Give the va_list implementation a different name so it receives a real list.
+p=Path('include/FileClasses/Wsafile.h')
+s=p.read_text()
+assert 'void readdata(int numFiles, va_list args);' in s
+p.write_text(s.replace('void readdata(int numFiles, va_list args);','void readdataVA(int numFiles, va_list args);'))
+p=Path('src/FileClasses/Wsafile.cpp')
+s=p.read_text()
+assert s.count('readdata(num, args);') == 1 and s.count('readdata(numFiles, args);') == 1
+assert s.count('void Wsafile::readdata(int numFiles, va_list args)') == 1
+s=s.replace('readdata(num, args);','readdataVA(num, args);').replace('readdata(numFiles, args);','readdataVA(numFiles, args);').replace('void Wsafile::readdata(int numFiles, va_list args)','void Wsafile::readdataVA(int numFiles, va_list args)')
+p.write_text(s)
+print('Fixed WSA va_list overload collision')
