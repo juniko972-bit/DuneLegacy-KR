@@ -1,9 +1,10 @@
 name: Publish Dune Legacy KR WebAssembly
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/wasm-pages.yml'
+  workflow_run:
+    workflows: ['Dune Legacy KR WebAssembly v0.1']
+    types: [completed]
+    branches: [main]
 permissions:
   contents: read
   actions: read
@@ -14,6 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -24,7 +26,7 @@ jobs:
         with:
           name: dunelegacy-kr-wasm-v01
           path: staging
-          run-id: 50738211144
+          run-id: ${{ github.event.workflow_run.id || 50738211144 }}
           github-token: ${{ github.token }}
       - name: Prepare public engine files only
         run: |
