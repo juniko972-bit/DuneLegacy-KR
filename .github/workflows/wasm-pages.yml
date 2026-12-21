@@ -1,0 +1,53 @@
+name: Publish Dune Legacy KR WebAssembly
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/wasm-pages.yml'
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+concurrency:
+  group: dunelegacy-pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dunelegacy-kr-wasm-v01
+          path: staging
+          run-id: 50738211144
+          github-token: ${{ github.token }}
+      - name: Prepare public engine files only
+        run: |
+          mkdir site
+          for f in index.html launcher.js dunelegacy.js dunelegacy.wasm fflate.js COPYING.txt; do
+            cp "staging/$f" "site/$f"
+          done
+          npm install --prefix license-tmp --no-audit --no-fund fflate@0.8.2
+          cp license-tmp/node_modules/fflate/LICENSE site/fflate-LICENSE.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('site/index.html')
+          s=p.read_text()
+          s=s.replace('</main>', '<p><a style="color:#aeb8c4" href="https://github.com/juniko972-bit/DuneLegacy-KR">한국어 패치 및 빌드 소스</a> · <a style="color:#aeb8c4" href="https://github.com/henricj/dunelegacy/tree/v0.96.4-0.1.4">기반 엔진 소스</a> · <a style="color:#aeb8c4" href="COPYING.txt">GPL</a></p></main>')
+          p.write_text(s)
+          assert not any(x.suffix.lower() in ('.pak','.zip') for x in Path('site').rglob('*'))
+          print('Public files:', sorted(x.name for x in Path('site').iterdir()))
+          PY
+          touch site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Deploy public engine
+        id: deployment
+        uses: actions/deploy-pages@v4
