@@ -63,9 +63,10 @@ i=0
 while [ "$i" -lt 15 ]; do
     for dev in $(blkid -t TYPE=iso9660 -o device 2>/dev/null || true); do
         if mount -o ro "$dev" /mnt/dune-media; then
-            if [ -f /mnt/dune-media/GAME.TGZ ]; then
+            archive=$(find /mnt/dune-media -maxdepth 1 -type f \( -iname "game.tgz" -o -iname "game.tgz;1" \) -print -quit)
+            if [ -n "$archive" ]; then
                 mkdir -p /opt/dune
-                tar -xzf /mnt/dune-media/GAME.TGZ -C /opt/dune --no-same-owner --no-same-permissions
+                tar -xzf "$archive" -C /opt/dune --no-same-owner --no-same-permissions
                 chown -R dune:dune /opt/dune
                 chmod +x /opt/dune/dunelegacy
                 umount /mnt/dune-media
@@ -105,6 +106,7 @@ echo "DUNE_GAME_START"
 # Native Linux touch/mouse path: system SDL, no handheld key injection.
 runuser -u dune -- ./dunelegacy --showlog > /home/dune/game.log 2>&1 || echo "DUNE_GAME_EXIT_ERROR"
 echo "DUNE_GAME_EXIT"
+if grep -q "^SMOKE_GAME$" /home/dune/game.log; then echo "DUNE_SMOKE_EXECUTED"; fi
 exec xterm -fa monospace -fs 12 -geometry 60x18+0+0 -e sh -c 'tail -n 20 /home/dune/game.log; echo "Game exited; restart VM to run again."; exec sleep 86400'
 EOF
 chmod +x "$R/usr/local/bin/dune-import" "$R/usr/local/bin/dune-session"
@@ -185,16 +187,16 @@ timeout 240 qemu-system-aarch64 -machine virt -cpu cortex-a72 -m 768 -smp 2 -bio
  -net none -display none -serial file:"$OUT/boot-test.log" -monitor none -no-reboot &
 PID=$!
 for ((i=0;i<120;i++)); do
-  if grep -q 'DUNE_GAME_EXIT' "$OUT/boot-test.log" 2>/dev/null; then break; fi
+  if grep -q 'DUNE_SMOKE_EXECUTED' "$OUT/boot-test.log" 2>/dev/null; then break; fi
   if ! kill -0 "$PID" 2>/dev/null; then break; fi
   sleep 2
 done
 kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null
 set -e
-grep -E 'DUNE_IMPORT|DUNE_X_READY|DUNE_GAME_START|DUNE_GAME_EXIT' "$OUT/boot-test.log" > "$OUT/boot-summary.txt" || true
+grep -E 'DUNE_IMPORT|DUNE_X_READY|DUNE_GAME_START|DUNE_GAME_EXIT|DUNE_SMOKE_EXECUTED' "$OUT/boot-test.log" > "$OUT/boot-summary.txt" || true
 cat "$OUT/boot-summary.txt"
 # Preserve artifact for diagnosis even if boot requires adjustment, but mark failure distinctly.
-if grep -q 'DUNE_IMPORT_OK' "$OUT/boot-test.log" && grep -q 'DUNE_X_READY' "$OUT/boot-test.log" && grep -q 'DUNE_GAME_EXIT' "$OUT/boot-test.log"; then
+if grep -q 'DUNE_IMPORT_OK' "$OUT/boot-test.log" && grep -q 'DUNE_X_READY' "$OUT/boot-test.log" && grep -q 'DUNE_SMOKE_EXECUTED' "$OUT/boot-test.log"; then
     echo 'PASS: UEFI boot, Linux, ISO import, graphical X session, dummy launcher' >> "$OUT/boot-summary.txt"
 else
     echo 'FAIL: boot smoke incomplete' >> "$OUT/boot-summary.txt"
