@@ -73,7 +73,7 @@ function fitFrame(){
   if(!document.body.classList.contains('playing'))return;
   const w=stage.clientWidth,h=stage.clientHeight;
   if(w<1||h<1)return;
-  const cw=canvas.width||640,ch=canvas.height||480;
+  const cw=640,ch=480;
   const scale=Math.min(w/cw,h/ch);
   frame.style.setProperty('--game-w',Math.floor(cw*scale)+'px');
   frame.style.setProperty('--game-h',Math.floor(ch*scale)+'px');
@@ -89,7 +89,12 @@ window.addEventListener('resize',fitViewport);
 window.addEventListener('orientationchange',()=>{fitViewport();setTimeout(fitViewport,250);setTimeout(fitViewport,600)});
 if(window.visualViewport)window.visualViewport.addEventListener('resize',fitViewport);
 if(window.ResizeObserver)new ResizeObserver(fitFrame).observe(stage);
-new MutationObserver(fitFrame).observe(canvas,{attributes:true,attributeFilter:['width','height']});
+let lastBacking='';
+new MutationObserver(()=>{
+  const now=canvas.width+'x'+canvas.height;
+  if(now!==lastBacking){lastBacking=now;log('Canvas framebuffer: '+now);}
+  fitFrame();
+}).observe(canvas,{attributes:true,attributeFilter:['width','height']});
 function setImmersive(enabled){
   play.classList.toggle('immersive',enabled);
   fitViewport();

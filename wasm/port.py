@@ -79,3 +79,30 @@ assert s.count('void Wsafile::readdata(int numFiles, va_list args)') == 1
 s=s.replace('readdata(num, args);','readdataVA(num, args);').replace('readdata(numFiles, args);','readdataVA(numFiles, args);').replace('void Wsafile::readdata(int numFiles, va_list args)','void Wsafile::readdataVA(int numFiles, va_list args)')
 p.write_text(s)
 print('Fixed WSA va_list overload collision')
+
+# The native desktop-resolution clamp is wrong for phones: SDL's Emscripten
+# desktop mode is in CSS pixels (e.g. 375x812), not framebuffer pixels.
+# Also SDL_WINDOW_RESIZABLE makes the SDL backend resize the real canvas
+# backing store to its CSS dimensions. Keep the full logical 640x480 frame
+# independent of browser orientation, safe areas and immersive layout.
+p=Path('src/main.cpp')
+s=p.read_text()
+start=s.index('void setVideoMode(int displayIndex) {')
+end=s.index('    sdl2::log_info("Creating %dx%d', start)
+assert 'SDL_GetDesktopDisplayMode' in s[start:end]
+assert 'SDL_WINDOW_RESIZABLE' in s[start:end]
+s=s[:start]+'''void setVideoMode(int displayIndex) {
+    const int videoFlags = 0;
+    settings.video.fullscreen = false;
+    settings.video.physicalWidth = settings.video.width = 640;
+    settings.video.physicalHeight = settings.video.height = 480;
+    sdl2::log_info("Browser framebuffer locked to 640x480 (CSS display independent)");
+'''+s[end:]
+# Browser fullscreen is controlled by the launcher, never by SDL.
+assert '    pendingFullscreen = !pendingFullscreen;' in s
+s=s.replace('    pendingFullscreen = !pendingFullscreen;', '    pendingFullscreen = false; // Browser launcher owns fullscreen.')
+# First-run auto-selection must not override the browser resolution.
+assert 'if (bFirstGamestart && bFirstInit) {' in s
+s=s.replace('if (bFirstGamestart && bFirstInit) {', 'if (false && bFirstGamestart && bFirstInit) {')
+p.write_text(s)
+print('Fixed browser framebuffer and logical window geometry')
