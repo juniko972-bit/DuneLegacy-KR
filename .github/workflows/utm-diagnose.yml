@@ -1,0 +1,31 @@
+name: Dune UTM inspect boot and compact disk
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/utm-diagnose.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dune-utm-se-arm64
+          run-id: 50699801355
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: previous
+      - name: Read boot diagnostics
+        run: |
+          ls -lh previous
+          cat previous/boot-summary.txt
+          tail -n 180 previous/boot-test.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boot-log-small
+          path: |
+            previous/boot-test.log
+            previous/boot-summary.txt
+            previous/image-info.txt
