@@ -1,0 +1,229 @@
+name: UTM SE boot repair
+on:
+  push:
+    paths: ['.github/workflows/utm-repair.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  repair:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dune-utm-se-arm64
+          run-id: 50699801355
+          github-token: ${{ github.token }}
+          path: previous
+      - name: Repair GRUB and compact
+        shell: bash
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-utils qemu-system-arm qemu-efi-aarch64 grub-efi-arm64-bin grub-common zerofree xorriso
+          mkdir -p output chunks root
+          qemu-img convert -O raw previous/*.qcow2 disk.raw
+          L=$(sudo losetup --find --show --partscan disk.raw)
+          sudo udevadm settle
+          sudo blkid "${L}p1" "${L}p2"
+          sudo tune2fs -l "${L}p2" | grep -E 'Filesystem features|Filesystem UUID'
+          sudo mount "${L}p2" root
+          sudo mount "${L}p1" root/boot/efi
+          sudo ls -lh root/boot
+          sudo grub-probe --device "${L}p2" --target=fs || true
+          sudo grub-fstest "${L}p2" ls /boot || true
+          UUID=$(sudo blkid -s UUID -o value "${L}p2")
+          K=$(basename "$(ls root/boot/vmlinuz-* | sort -V | tail -1)")
+          I="${K/vmlinuz/initrd.img}"
+          cat > grub.cfg <<EOF
+          insmod part_gpt
+          insmod ext2
+          insmod fat
+          insmod search_fs_uuid
+          set root=(hd0,gpt2)
+          search --no-floppy --fs-uuid --set=root $UUID
+          echo Root is \$root
+          ls /
+          linux /boot/$K root=UUID=$UUID rw rootwait console=tty0 console=ttyAMA0,115200 systemd.show_status=1
+          initrd /boot/$I
+          boot
+          EOF
+          sudo grub-mkstandalone -O arm64-efi --modules="part_gpt ext2 fat search search_fs_uuid normal linux ls echo" -o root/boot/efi/EFI/BOOT/BOOTAA64.EFI "boot/grub/grub.cfg=$PWD/grub.cfg"
+          sudo du -sh root/usr/share/* | sort -h | tail -20
+          sudo rm -rf root/usr/share/doc/* root/usr/share/man/* root/usr/share/info/* root/var/lib/apt/lists/* root/var/cache/apt/archives/*
+          sudo sync
+          sudo umount root/boot/efi
+          sudo umount root
+          sudo zerofree "${L}p2"
+          sudo losetup -d "$L"
+          qemu-img convert -O qcow2 -c disk.raw output/Dune_KR_UTM_SE_ARM64_v0.1.qcow2
+          qemu-img info output/*.qcow2 > output/image-info.txt
+          ls -lh output
+          sha256sum output/*.qcow2 > output/sha256.txt
+          split -b 48M -d -a 2 output/*.qcow2 chunks/disk.part
+      - name: Verify EFI boot, VirtIO data import, graphical launcher
+        shell: bash
+        run: |
+          set -eux
+          mkdir -p payload
+          printf '#!/bin/sh\necho SMOKE_GAME\nexit 0\n' > payload/dunelegacy
+          chmod +x payload/dunelegacy
+          echo 'dummy test data' > payload/DUNE.PAK
+          echo '[General]' > 'payload/Dune Legacy.ini'
+          tar -czf GAME.TGZ -C payload .
+          xorriso -as mkisofs -o smoke.iso -V DUNE_DATA GAME.TGZ
+          qemu-img create -f qcow2 -F qcow2 -b "$PWD/output/Dune_KR_UTM_SE_ARM64_v0.1.qcow2" test.qcow2
+          cp /usr/share/AAVMF/AAVMF_VARS.fd vars.fd
+          timeout 240 qemu-system-aarch64 -machine virt -cpu cortex-a72 -m 768 -smp 2 \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+            -drive if=none,file=test.qcow2,id=os,format=qcow2 -device virtio-blk-pci,drive=os,bootindex=0 \
+            -drive if=none,file=smoke.iso,id=media,format=raw,readonly=on -device virtio-blk-pci,drive=media \
+            -device virtio-gpu-pci -device qemu-xhci -device usb-kbd -device usb-tablet \
+            -net none -display none -serial file:output/boot-test.log -monitor none -no-reboot &
+          PID=$!
+          for ((i=0;i<120;i++)); do
+            grep -q DUNE_SMOKE_EXECUTED output/boot-test.log 2>/dev/null && break
+            kill -0 "$PID" 2>/dev/null || break
+            sleep 2
+          done
+          kill "$PID" 2>/dev/null || true
+          wait "$PID" 2>/dev/null || true
+          tail -100 output/boot-test.log
+          grep -E 'DUNE_IMPORT|DUNE_X_READY|DUNE_GAME_START|DUNE_SMOKE_EXECUTED' output/boot-test.log > output/boot-summary.txt || true
+          if grep -q DUNE_SMOKE_EXECUTED output/boot-test.log && grep -q DUNE_IMPORT_OK output/boot-test.log; then
+            echo PASS >> output/boot-summary.txt
+          else
+            echo FAIL >> output/boot-summary.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: repaired-boot-logs
+          path: output/*.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: repaired-serial-log
+          path: output/boot-test.log
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part00') != ''
+        with:
+          name: utm-disk-part00
+          path: chunks/disk.part00
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part01') != ''
+        with:
+          name: utm-disk-part01
+          path: chunks/disk.part01
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part02') != ''
+        with:
+          name: utm-disk-part02
+          path: chunks/disk.part02
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part03') != ''
+        with:
+          name: utm-disk-part03
+          path: chunks/disk.part03
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part04') != ''
+        with:
+          name: utm-disk-part04
+          path: chunks/disk.part04
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part05') != ''
+        with:
+          name: utm-disk-part05
+          path: chunks/disk.part05
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part06') != ''
+        with:
+          name: utm-disk-part06
+          path: chunks/disk.part06
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part07') != ''
+        with:
+          name: utm-disk-part07
+          path: chunks/disk.part07
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part08') != ''
+        with:
+          name: utm-disk-part08
+          path: chunks/disk.part08
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part09') != ''
+        with:
+          name: utm-disk-part09
+          path: chunks/disk.part09
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part10') != ''
+        with:
+          name: utm-disk-part10
+          path: chunks/disk.part10
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part11') != ''
+        with:
+          name: utm-disk-part11
+          path: chunks/disk.part11
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part12') != ''
+        with:
+          name: utm-disk-part12
+          path: chunks/disk.part12
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part13') != ''
+        with:
+          name: utm-disk-part13
+          path: chunks/disk.part13
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part14') != ''
+        with:
+          name: utm-disk-part14
+          path: chunks/disk.part14
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part15') != ''
+        with:
+          name: utm-disk-part15
+          path: chunks/disk.part15
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part16') != ''
+        with:
+          name: utm-disk-part16
+          path: chunks/disk.part16
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part17') != ''
+        with:
+          name: utm-disk-part17
+          path: chunks/disk.part17
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part18') != ''
+        with:
+          name: utm-disk-part18
+          path: chunks/disk.part18
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('chunks/disk.part19') != ''
+        with:
+          name: utm-disk-part19
+          path: chunks/disk.part19
+          compression-level: 0
