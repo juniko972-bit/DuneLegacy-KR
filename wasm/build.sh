@@ -6,7 +6,7 @@ KR="$ROOT/kr"
 PREFIX="$ROOT/wasm-deps"
 mkdir -p "$PREFIX/include" "$PREFIX/lib"
 cd "$SRC"
-for p in Mentat-UTF8 Localized-UI Display-Cutscene Timing-Region ADL-Timing Intro-Logo Intro-Sync KR-Cheat KR-Final-Polish KR-Palace-Cheat KR-Render-Stability KR-Group-Labels KR-Exclusive-Groups; do
+for p in Mentat-UTF8 Localized-UI Display-Cutscene Timing-Region ADL-Timing Intro-Logo Intro-Sync KR-Cheat KR-Final-Polish KR-Palace-Cheat KR-Render-Stability KR-Group-Labels KR-Exclusive-Groups KR-Handheld-Menu; do
   sed 's/\r$//' "$KR/$p-source.patch" > "/tmp/$p.patch"
   git apply --check "/tmp/$p.patch"
   git apply "/tmp/$p.patch"

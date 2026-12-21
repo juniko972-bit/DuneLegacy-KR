@@ -30,6 +30,7 @@ jobs:
           ./emsdk/emsdk activate 3.1.64
       - name: Compile browser engine
         run: |
+          set -o pipefail
           source emsdk/emsdk_env.sh
           bash kr/wasm/build.sh 2>&1 | tee wasm-build.log
       - name: Bundle local ZIP loader

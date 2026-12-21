@@ -42,9 +42,9 @@ p.write_text(s)
 count=0
 for p in Path('src').rglob('*.cpp'):
  s=p.read_text(errors='strict')
- if re.search(r'\bSDL_RenderPresent\([^)]+\);',s):
+ if re.search(r'\b(?:SDL_RenderPresent|Dune_RenderPresent)\([^)]+\);',s):
   s='#include <emscripten.h>\n'+s
-  s,n=re.subn(r'(\bSDL_RenderPresent\([^)]+\);)',r'\1 emscripten_sleep(1);',s)
+  s,n=re.subn(r'(\b(?:SDL_RenderPresent|Dune_RenderPresent)\([^)]+\);)',r'\1 emscripten_sleep(1);',s)
   p.write_text(s);count+=n
 print('Browser render yield sites',count)
 assert count
