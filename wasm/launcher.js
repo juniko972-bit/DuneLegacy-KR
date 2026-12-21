@@ -45,7 +45,7 @@ $('start').onclick=async()=>{
     }
     FS.writeFile('/persistent/dunelegacy/Dune Legacy.ini',encoder.encode('[General]\nLanguage = ko\nPlay Intro = '+($('intro').checked?'true':'false')+'\nPlayer Name = Player\nScroll Speed = 50\nShow Tutorial Hints = true\n[Video]\nWidth = 640\nHeight = 480\nPhysical Width = 640\nPhysical Height = 480\nFullscreen = false\nFrameLimit = true\nRenderer = default\nTypeface = DesertKR.otf\nPreferred Zoom Level = 0\nScaler = ScaleNN\n[Audio]\nMusic Type = adl\nPlay Music = true\nPlay SFX = true\n[Game Options]\nGame Speed = 16\n'));
     files.clear();
-    document.body.classList.add('playing');canvas.focus();
+    document.body.classList.add('playing');fitViewport();canvas.focus();
     moduleInstance.callMain(['--showlog','--window']);
   }catch(err){log(err.stack||err);$('status').textContent='실행 오류: '+err.message;$('playError').hidden=false;$('playError').textContent=logLines.slice(-12).join('\n');running=false;$('start').disabled=false}
 };
@@ -67,5 +67,54 @@ canvas.addEventListener('touchstart',e=>{
   canvas.dispatchEvent(new MouseEvent('mousemove',opt));canvas.dispatchEvent(new MouseEvent('mousedown',opt));
   canvas.dispatchEvent(new MouseEvent('mouseup',{...opt,buttons:0}));right=false;$('right').setAttribute('aria-pressed','false');
 },{capture:true,passive:false});
-$('full').onclick=()=>{const e=$('play');if(e.requestFullscreen)e.requestFullscreen().catch(()=>log('전체화면 미지원 — 기기를 가로로 돌려 주세요.'));else log('전체화면 미지원 — 기기를 가로로 돌려 주세요.')};
+// Let CSS scale pixels only. Do not change the SDL render resolution.
+const play=$('play'), stage=$('stage'), frame=$('frame');
+function fitFrame(){
+  if(!document.body.classList.contains('playing'))return;
+  const w=stage.clientWidth,h=stage.clientHeight;
+  if(w<1||h<1)return;
+  const cw=canvas.width||640,ch=canvas.height||480;
+  const scale=Math.min(w/cw,h/ch);
+  frame.style.setProperty('--game-w',Math.floor(cw*scale)+'px');
+  frame.style.setProperty('--game-h',Math.floor(ch*scale)+'px');
+}
+function fitViewport(){
+  if(!document.body.classList.contains('playing'))return;
+  const vp=window.visualViewport;
+  play.style.setProperty('--view-w',Math.floor(vp?vp.width:window.innerWidth)+'px');
+  play.style.setProperty('--view-h',Math.floor(vp?vp.height:window.innerHeight)+'px');
+  fitFrame();
+}
+window.addEventListener('resize',fitViewport);
+window.addEventListener('orientationchange',()=>{fitViewport();setTimeout(fitViewport,250);setTimeout(fitViewport,600)});
+if(window.visualViewport)window.visualViewport.addEventListener('resize',fitViewport);
+if(window.ResizeObserver)new ResizeObserver(fitFrame).observe(stage);
+new MutationObserver(fitFrame).observe(canvas,{attributes:true,attributeFilter:['width','height']});
+function setImmersive(enabled){
+  play.classList.toggle('immersive',enabled);
+  fitViewport();
+}
+$('full').onclick=async()=>{
+  if(document.fullscreenElement||document.webkitFullscreenElement){
+    const exit=document.exitFullscreen||document.webkitExitFullscreen;
+    if(exit)try{await exit.call(document)}catch(e){log(e.message)}
+    setImmersive(false);return;
+  }
+  // iOS browsers may deny element fullscreen. The CSS mode still expands
+  // the full game frame within the usable viewport and hides the toolbar.
+  setImmersive(true);
+  const request=play.requestFullscreen||play.webkitRequestFullscreen;
+  if(request)try{await request.call(play)}catch(e){log('브라우저 전체화면 미지원: 화면 맞춤 모드 사용')}
+};
+$('restoreControls').onclick=async()=>{
+  const exit=document.exitFullscreen||document.webkitExitFullscreen;
+  if((document.fullscreenElement||document.webkitFullscreenElement)&&exit)try{await exit.call(document)}catch(e){log(e.message)}
+  setImmersive(false);canvas.focus();
+};
+function onFullscreenChange(){
+  if(!document.fullscreenElement&&!document.webkitFullscreenElement)setImmersive(false);
+  fitViewport();
+}
+document.addEventListener('fullscreenchange',onFullscreenChange);
+document.addEventListener('webkitfullscreenchange',onFullscreenChange);
 $('logs').onclick=()=>{$('playError').hidden=!$('playError').hidden;$('playError').textContent=logLines.slice(-12).join('\n')};
